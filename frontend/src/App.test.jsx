@@ -4,12 +4,16 @@ import { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import App from './App.jsx';
 
+jest.mock('./components/catalog/catalog.css', () => ({}));
+
 const sessionPath = '/api/v1/access/session';
+const emptyHome = { featured_products: [], popular_brands: [], categories: [], offers: [] };
 
 let dom;
 let root;
 let fetchHealth;
 let fetchAccess;
+let fetchCatalog;
 let session;
 let originalNavigator;
 const originalFormData = globalThis.FormData;
@@ -27,15 +31,22 @@ beforeEach(async () => {
   globalThis.FormData = dom.window.FormData;
   session = { role: 'shopper', csrf_token: 'shopper-forgery-token' };
   fetchHealth = jest.fn(async () => Response.json({ status: 'ok' }));
+  fetchCatalog = jest.fn(async () => Response.json(emptyHome));
   fetchAccess = jest.fn(async (path) => {
     if (path === sessionPath) {
       return Response.json(session);
     }
     throw new Error(`Unexpected access request: ${path}`);
   });
-  jest.spyOn(globalThis, 'fetch').mockImplementation((path, options) => (
-    path === '/api/health' ? fetchHealth(path, options) : fetchAccess(path, options)
-  ));
+  jest.spyOn(globalThis, 'fetch').mockImplementation((path, options) => {
+    if (path === '/api/health') {
+      return fetchHealth(path, options);
+    }
+    if (path === '/api/v1/home' || path.startsWith('/api/v1/products')) {
+      return fetchCatalog(path, options);
+    }
+    return fetchAccess(path, options);
+  });
   const { createRoot } = await import('react-dom/client');
   root = createRoot(document.getElementById('root'));
 });
@@ -66,7 +77,8 @@ async function openPreview(path = '/', key = path) {
 }
 
 function status() {
-  return document.querySelector('[role="status"]');
+  return document.querySelector('[aria-labelledby="service-status-title"] [role="status"]')
+    ?? document.querySelector('[role="status"]');
 }
 
 test('announces loading, offers a focus-safe retry, and recovers when health returns ok', async () => {
@@ -122,6 +134,124 @@ test('aborts the health request when the preview unmounts', async () => {
   expect(signal.aborted).toBe(true);
   await act(async () => completeHealth(Response.json({ status: 'ok' })));
   expect(status()).toBeNull();
+});
+
+const laptop = {
+  id: 'field-note', name: 'Field Note', type: 'laptop', brand: 'North & Co',
+  category: 'Work', model: 'Field Note', price_minor: 89900, currency: 'USD', stock: 2,
+  specs: { ram_gb: 16 }, images: [], published: true,
+};
+const accessory = {
+  id: 'pocket-hub', name: 'Pocket Hub', type: 'accessory', brand: 'Desk & Co',
+  category: 'USB hubs', price_minor: 4200, currency: 'USD', stock: 0,
+  specs: {}, images: [], published: true,
+};
+const unlisted = { ...laptop, id: 'retired-model', name: 'Retired model', published: false };
+
+function mockStorefront({ removedId } = {}) {
+  const products = [laptop, accessory];
+  fetchCatalog.mockImplementation(async (path) => {
+    const { pathname, searchParams } = new URL(path, 'http://localhost');
+    if (pathname === '/api/v1/home') {
+      return Response.json({
+        featured_products: [laptop, unlisted],
+        popular_brands: [{ name: laptop.brand, url: '/catalog?brand=North+%26+Co&q=stale' }],
+        categories: [
+          { name: laptop.category, url: '/catalog?category=Work' },
+          { name: accessory.category, url: '/accessories?category=USB+hubs' },
+        ],
+        offers: [
+          { id: 'desk', title: 'Desk essentials', products: [accessory, unlisted], details: null },
+          { id: 'old', title: 'Retired offer', products: [unlisted], details: null },
+        ],
+      });
+    }
+    if (pathname === '/api/v1/products') {
+      const query = searchParams.get('q')?.toLowerCase();
+      const items = products.filter((product) => (
+        product.type === searchParams.get('type')
+        && (!query || `${product.name} ${product.brand}`.toLowerCase().includes(query))
+        && ['brand', 'category'].every((key) => (
+          !searchParams.has(key) || product[key] === searchParams.get(key)
+        ))
+      ));
+      return Response.json({ items, total: items.length, facets: {}, page: 1, page_size: 24 });
+    }
+    const item = products.find(({ id }) => pathname === `/api/v1/products/${id}`);
+    return item && item.id !== removedId
+      ? Response.json(item) : new Response(null, { status: 404 });
+  });
+}
+
+async function clickMainLink(label) {
+  const link = Array.from(document.querySelectorAll('main a')).find((node) => (
+    (node.getAttribute('aria-label') ?? node.textContent.trim()) === label
+  ));
+  expect(link).toBeDefined();
+  await act(async () => link.click());
+}
+
+/** 69e3309f9046496ba23ce33f84535b99 TASK-002 AC-002: Curated links select published listings. */
+test('follows featured, brand, promotion, and category links to the intended selections', async () => {
+  mockStorefront();
+  await openPreview('/catalog?q=stale');
+  await clickMainLink('Home');
+  expect(document.querySelector('main').textContent).not.toMatch(/Retired model|Retired offer/);
+
+  await clickMainLink(laptop.brand);
+  expect(document.querySelector('h1').textContent).toBe('Laptops');
+  expect(document.querySelector('main input[type="search"]').value).toBe('');
+  expect(document.querySelector('[aria-label="Active criteria"]').textContent).toContain(laptop.brand);
+  expect(document.querySelector('.product-card h3').textContent).toBe(laptop.name);
+
+  await clickMainLink('Home');
+  await clickMainLink(laptop.category);
+  expect(document.querySelector('h1').textContent).toBe('Laptops');
+  expect(document.querySelector('[aria-label="Active criteria"]').textContent).toContain('Category: Work');
+
+  await clickMainLink('Home');
+  await clickMainLink(accessory.category);
+  expect(document.querySelector('h1').textContent).toBe('Accessories');
+  expect(document.querySelector('main select').value).toBe(accessory.category);
+  expect(document.querySelector('.catalog-results [role="status"]').textContent).toBe('1 accessory');
+
+  await clickMainLink('Home');
+  await clickMainLink(accessory.name);
+  expect(document.querySelector('h1').textContent).toBe(accessory.name);
+  expect(document.querySelector('main button').disabled).toBe(true);
+
+  await clickMainLink('Back to home');
+  await clickMainLink(`View details for ${laptop.name}`);
+  expect(document.querySelector('h1').textContent).toBe(laptop.name);
+});
+
+/** 69e3309f9046496ba23ce33f84535b99 TASK-002 AC-003: Clear all recovers an empty catalog. */
+test('clears a no-match search and reloads the unfiltered catalog in place', async () => {
+  mockStorefront();
+  await openPreview('/catalog?q=not-found');
+  expect(document.querySelector('.catalog-empty h3').textContent).toBe('No matching products');
+  expect(document.querySelector('.catalog-results [role="status"]').textContent).toBe('0 laptops');
+  const clear = Array.from(document.querySelectorAll('main button')).find((button) => (
+    button.textContent === 'Clear all'
+  ));
+  await act(async () => clear.click());
+  expect(document.querySelector('main input[type="search"]').value).toBe('');
+  expect(document.querySelector('[aria-label="Active criteria"]')).toBeNull();
+  expect(document.querySelector('.product-card h3').textContent).toBe(laptop.name);
+});
+
+/** 69e3309f9046496ba23ce33f84535b99 TASK-002 AC-003: Removed detail returns to the saved search. */
+test('recovers from a removed listing while preserving the originating catalog criteria', async () => {
+  mockStorefront({ removedId: laptop.id });
+  await openPreview('/catalog?q=Field+Note&brand=North+%26+Co');
+  await clickMainLink(`View details for ${laptop.name}`);
+  expect(document.querySelector('h1').textContent).toBe('Product unavailable');
+  expect(document.querySelector('main a').getAttribute('href'))
+    .toBe('/catalog?q=Field+Note&brand=North+%26+Co');
+
+  await clickMainLink('Back to laptops');
+  expect(document.querySelector('main input[type="search"]').value).toBe('Field Note');
+  expect(document.querySelector('[aria-label="Active criteria"]').textContent).toContain(laptop.brand);
 });
 
 /** fde170a01c1c40b1b40bfb368adfda85 TASK-002 AC-003: Continue opens shopper Home. */
