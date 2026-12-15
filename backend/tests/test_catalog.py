@@ -1,15 +1,19 @@
 """Verify that publication and filter rules agree across shopper reads."""
 
 from base64 import b64decode
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from unittest import TestCase
+from unittest.mock import create_autospec
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 import pytest_asyncio
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import insert, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api.access.guards import SESSION_COOKIE
@@ -24,11 +28,16 @@ from api.catalog.models import (
 )
 from api.catalog.service import get_product
 from api.config import Settings
-from api.db import Base
+from api.db import Base, unit_of_work
 from api.main import create_app
 from api.media.service import LocalMediaStorage
 
 _CATALOG = "/api/v1/products"
+_BRANDS = ("Dell", "HP", "Lenovo", "ASUS", "Apple")
+_ACCESSORY_CATEGORIES = (
+    "Mice", "Keyboards", "Laptop bags", "Headphones", "Cooling pads",
+    "USB hubs",
+)
 Storefront = tuple[AsyncClient, async_sessionmaker[AsyncSession]]
 _IMAGE = b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8A"
@@ -52,14 +61,24 @@ _MATCH = {
 }
 
 
-@pytest_asyncio.fixture
-async def storefront(tmp_path: Path) -> AsyncIterator[Storefront]:
-    """Create current, unlisted, and nonmatching catalog records."""
+@pytest.fixture
+def storefront_app(tmp_path: Path) -> Iterator[FastAPI]:
+    """Provide an isolated app and clear catalog dependency overrides."""
     (tmp_path / "private-image.png").write_bytes(_IMAGE)
     app = create_app(
         Settings(database_mode="local", database_url=SecretStr("sqlite://")),
         media_storage=LocalMediaStorage(tmp_path),
     )
+    try:
+        yield app
+    finally:
+        app.dependency_overrides.pop(unit_of_work, None)
+
+
+@pytest_asyncio.fixture
+async def storefront(storefront_app: FastAPI) -> AsyncIterator[Storefront]:
+    """Create current, unlisted, and nonmatching catalog records."""
+    app = storefront_app
     async with app.router.lifespan_context(app):
         session_factory = app.state.session_factory
         async with session_factory.begin() as database:
@@ -233,3 +252,109 @@ async def test_unlisted_records_stay_out_of_home_detail_and_media(
     check.assertEqual(removed_detail.status_code, 404)
     client.cookies.clear()
     check.assertEqual((await client.get(url)).status_code, 401)
+
+
+@pytest.mark.asyncio
+async def test_empty_catalog_is_not_a_failed_read(
+    storefront: Storefront, storefront_app: FastAPI,
+) -> None:
+    """FEAT-002 TASK-003 AC-004: Distinguish empty data from read failure."""
+    client, _session_factory = storefront
+    check = TestCase()
+    params = {"type": "laptop", "q": "No such laptop"}
+    empty = await client.get(_CATALOG, params=params)
+    check.assertEqual(empty.status_code, 200)
+    check.assertEqual(empty.json()["items"], [])
+    check.assertEqual(empty.json()["total"], 0)
+
+    database = create_autospec(AsyncSession, instance=True)
+    database.execute.side_effect = SQLAlchemyError("Catalog read failed.")
+
+    async def unavailable_database() -> AsyncSession:
+        return database
+
+    storefront_app.dependency_overrides[unit_of_work] = unavailable_database
+    failed = await client.get(_CATALOG, params=params)
+    database.execute.assert_awaited_once()
+    check.assertEqual(failed.status_code, 500)
+    check.assertEqual(failed.json()["code"], "internal_error")
+    check.assertNotIn("items", failed.json())
+    check.assertNotIn("total", failed.json())
+
+
+@pytest.mark.asyncio
+async def test_home_links_open_five_brands_and_six_accessory_categories(
+    storefront: Storefront,
+) -> None:
+    """FEAT-002 TASK-003: Check every required browse link has stock data."""
+    client, session_factory = storefront
+    check = TestCase()
+    async with session_factory.begin() as database:
+        await database.execute(insert(popular_brand), [
+            {"name": name, "position": position + 2}
+            for position, name in enumerate(_BRANDS)
+        ])
+        await database.execute(insert(product), [
+            dict(_MATCH, id=f"brand-{index}", brand=name, stock=0,
+                 featured_position=None)
+            for index, name in enumerate(_BRANDS)
+        ] + [
+            dict(_MATCH, id=f"accessory-{index}", type="accessory",
+                 category=name, stock=1, featured_position=None)
+            for index, name in enumerate(_ACCESSORY_CATEGORIES)
+        ])
+
+    home = (await client.get("/api/v1/home")).raise_for_status().json()
+    brands = home["popular_brands"][1:]
+    categories = [
+        link for link in home["categories"]
+        if link["url"].startswith("/accessories?")
+        and link["name"] in _ACCESSORY_CATEGORIES
+    ]
+    check.assertEqual([link["name"] for link in brands], list(_BRANDS))
+    check.assertCountEqual(
+        [link["name"] for link in categories], _ACCESSORY_CATEGORIES,
+    )
+    for links, names, route, field, kind, stock in (
+        (brands, _BRANDS, "/catalog", "brand", "laptop", 0),
+        (categories, _ACCESSORY_CATEGORIES, "/accessories", "category",
+         "accessory", 1),
+    ):
+        for link in links:
+            name = link["name"]
+            with check.subTest(route=route, name=name):
+                query = urlencode({field: name})
+                check.assertEqual(link["url"], f"{route}?{query}")
+                params = parse_qs(urlsplit(link["url"]).query)
+                result = await client.get(
+                    _CATALOG, params={**params, "type": kind},
+                )
+                items = result.raise_for_status().json()["items"]
+                prefix = "brand" if kind == "laptop" else "accessory"
+                product_id = f"{prefix}-{names.index(name)}"
+                check.assertEqual([item["id"] for item in items], [product_id])
+                check.assertEqual(items[0]["stock"], stock)
+                detail = await client.get(f"{_CATALOG}/{product_id}")
+                check.assertEqual(
+                    detail.raise_for_status().json()["stock"], stock,
+                )
+
+
+@pytest.mark.asyncio
+async def test_media_rejects_missing_and_mislabeled_objects(
+    storefront: Storefront, tmp_path: Path,
+) -> None:
+    """FEAT-002 TASK-003: Serve no image for missing or invalid bytes."""
+    client, _session_factory = storefront
+    check = TestCase()
+    media_file = tmp_path / "private-image.png"
+    media_url = f"{_CATALOG}/match-a/images/cover"
+    media_file.write_bytes(b"Not a raster image.")
+    invalid = await client.get(media_url)
+    check.assertEqual(invalid.status_code, 404)
+    check.assertEqual(invalid.json()["code"], "not_found")
+
+    media_file.unlink()
+    missing = await client.get(media_url)
+    check.assertEqual(missing.status_code, 404)
+    check.assertEqual(missing.json()["code"], "not_found")

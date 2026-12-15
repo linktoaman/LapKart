@@ -58,6 +58,14 @@ checks after remediation; do not issue invitations while a required gate is open
   access isolation, checkout concurrency/retry and cleanup are mandatory
   independently of coverage. Attach browser, device and keyboard results for
   the agreed matrix, including focus, recoverable errors and comparison labels.
+- [ ] **Storefront browsing:** On the agreed phone and desktop layouts, follow
+  Home links to featured products, offers, all five populated laptop brands,
+  and all six accessory categories. Combine search and filters, clear a
+  no-match result, open a listing, and return to the filtered catalog. Check
+  that essential controls are not clipped, zero stock disables Add to cart,
+  and missing media shows a readable fallback. With keyboard only, repeat
+  browsing and recover from a failed catalog read with Retry; verify visible
+  focus and that a successful zero-result read does not offer Retry.
 - [ ] **Staging load (ARD-OPS-001):** Run the approved workload with
   representative synthetic data: catalog, comparison and checkout alongside
   authenticated images and admin activity. Record workload mix, duration,
