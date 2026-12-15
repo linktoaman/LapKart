@@ -4,13 +4,13 @@ import asyncio
 import logging
 from time import time
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api.access.config import AccessSettings
 from api.access.models import invite, link_delivery_job, shopper_link
-from api.access.providers import LinkDelivery
+from api.access.providers import LinkDelivery, ProviderUnavailable
 from api.config import Settings
 from api.db import build_engine
 
@@ -83,7 +83,7 @@ async def deliver_next(
                 url = cipher.decrypt(queued.encrypted_url).decode()
                 await provider.send_link(recipient, url)
             sent = True
-        except Exception:
+        except (InvalidToken, ProviderUnavailable, TimeoutError, UnicodeError):
             _LOGGER.warning("Shopper link delivery attempt failed.")
 
     owned = (
