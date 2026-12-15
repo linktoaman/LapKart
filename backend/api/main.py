@@ -16,6 +16,9 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from api.access.config import AccessSettings
+from api.access.providers import AccessProviders
+from api.access.router import router as access_router
 from api.config import Settings
 from api.db import build_engine
 from api.errors import (
@@ -50,6 +53,9 @@ class _RequestTelemetry:
             if is_response_start:
                 headers = MutableHeaders(scope=message)
                 headers["X-Correlation-ID"] = correlation_id
+                if scope["path"].startswith("/api/v1/"):
+                    headers["Cache-Control"] = "no-store"
+                    headers.setdefault("Referrer-Policy", "no-referrer")
             await send(message)
             if is_response_start:
                 status_code = message["status"]
@@ -93,6 +99,7 @@ class HealthResponse(BaseModel):
 
 
 api_v1 = APIRouter(prefix="/api/v1")
+api_v1.include_router(access_router)
 
 
 async def health() -> HealthResponse:
@@ -100,7 +107,12 @@ async def health() -> HealthResponse:
     return HealthResponse(status="ok")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    access_settings: AccessSettings | None = None,
+    access_providers: AccessProviders | None = None,
+) -> FastAPI:
     """Create the API with shared transactions and safe request telemetry."""
     runtime = settings if settings is not None else Settings()
 
@@ -122,9 +134,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application = FastAPI(
         title="LapKart API",
         lifespan=lifespan,
+        redirect_slashes=False,
         docs_url="/api/docs" if runtime.api_docs_enabled else None,
         redoc_url=None,
         openapi_url="/api/openapi.json" if runtime.api_docs_enabled else None,
+    )
+    application.state.access_settings = (
+        access_settings if access_settings is not None else AccessSettings()
+    )
+    application.state.access_providers = (
+        access_providers if access_providers is not None else AccessProviders()
+    )
+    pilot_access = application.state.access_settings
+    application.state.access_delivery_cipher = (
+        pilot_access.delivery_cipher()
+        if pilot_access.origin is not None
+        and application.state.access_providers.link_delivery is not None
+        else None
     )
     application.add_middleware(_RequestTelemetry)
     application.add_exception_handler(HTTPException, handle_http_error)

@@ -7,11 +7,17 @@ import App from './App.jsx';
 let dom;
 let root;
 let fetchHealth;
+let originalNavigator;
 
 beforeEach(async () => {
   dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' });
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
+  originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: dom.window.navigator,
+  });
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   fetchHealth = jest.spyOn(globalThis, 'fetch');
   const { createRoot } = await import('react-dom/client');
@@ -22,6 +28,11 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   jest.restoreAllMocks();
   dom.window.close();
+  if (originalNavigator) {
+    Object.defineProperty(globalThis, 'navigator', originalNavigator);
+  } else {
+    delete globalThis.navigator;
+  }
   delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   delete globalThis.document;
   delete globalThis.window;
@@ -74,4 +85,20 @@ test('checks health only after navigating to the preview and rejects a non-ok pa
 
   expect(document.activeElement.textContent).toBe('Welcome to LapKart');
   expect(status().textContent).toBe('Could not reach the LapKart service.');
+});
+
+test('aborts the health request when the preview unmounts', async () => {
+  let completeHealth;
+  fetchHealth.mockReturnValueOnce(new Promise((resolve) => {
+    completeHealth = resolve;
+  }));
+  await openPreview();
+  const { signal } = fetchHealth.mock.calls[0][1];
+  expect(signal.aborted).toBe(false);
+
+  await act(async () => root.unmount());
+  root = null;
+  expect(signal.aborted).toBe(true);
+  await act(async () => completeHealth(Response.json({ status: 'ok' })));
+  expect(status()).toBeNull();
 });
