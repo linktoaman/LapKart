@@ -3,7 +3,11 @@ import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router
 import request from './api/client.js';
 import AsyncState, { Card } from './components/AsyncState.jsx';
 import Access, { StaffAccess } from './pages/Access.jsx';
+import Catalog from './pages/Catalog.jsx';
+import Home from './pages/Home.jsx';
 import LinkLanding from './pages/LinkLanding.jsx';
+import ProductDetail from './pages/ProductDetail.jsx';
+import './components/catalog/catalog.css';
 
 function ServiceStatus() {
   const [state, setState] = useState('loading');
@@ -31,8 +35,8 @@ function ServiceStatus() {
   }
 
   return (
-    <Card>
-      <h2>Service status</h2>
+    <section className="card" aria-labelledby="service-status-title">
+      <h2 id="service-status-title">Service status</h2>
       <AsyncState
         state={state}
         onRetry={retry}
@@ -40,22 +44,7 @@ function ServiceStatus() {
         errorMessage="Could not reach the LapKart service."
         successMessage="LapKart service is online"
       />
-    </Card>
-  );
-}
-
-function Home() {
-  return (
-    <>
-      <section className="intro" aria-labelledby="page-title">
-        <p className="eyebrow">Shopper home</p>
-        <h1 id="page-title" tabIndex={-1}>Welcome to LapKart</h1>
-        <p>A retail pilot for comparing laptops and finding compatible accessories.</p>
-      </section>
-      <div className="card-grid">
-        <ServiceStatus />
-      </div>
-    </>
+    </section>
   );
 }
 
@@ -113,7 +102,10 @@ export default function AppRoutes({ access, onShopperSignIn, onRetrySession }) {
       />
       <Route path="/admin/sign-in" element={<StaffAccess />} />
       <Route element={<RequireRole role="shopper" access={access} onRetry={onRetrySession} />}>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<Home><ServiceStatus /></Home>} />
+        <Route path="/catalog" element={<Catalog type="laptop" />} />
+        <Route path="/accessories" element={<Catalog type="accessory" />} />
+        <Route path="/products/:id" element={<ProductDetail />} />
       </Route>
       <Route element={<RequireRole role="admin" access={access} onRetry={onRetrySession} />}>
         <Route path="/admin" element={<AdminHome />} />
