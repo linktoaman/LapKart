@@ -24,6 +24,13 @@ from api.access.closeout import (
 )
 from api.access.models import invite, link_delivery_job, metadata, shopper_link
 from api.access.service import find_session
+from api.catalog.models import (
+    image,
+    offer,
+    offer_product,
+    popular_brand,
+    product,
+)
 from api.config import Settings
 from api.db import build_engine
 
@@ -45,6 +52,10 @@ _SNAPSHOT_TABLE = Table(
     ),
 )
 _FEATURE_TARGETS = (PurgeTarget(_SNAPSHOT_TABLE), PurgeTarget(_ORDER_TABLE))
+_CATALOG_TABLES = frozenset(
+    table.name
+    for table in (product, image, popular_brand, offer, offer_product)
+)
 
 
 class _CommerceControls(_SyntheticControls):
@@ -123,6 +134,10 @@ class TestCloseout(IsolatedAsyncioTestCase):
         async with engine.begin() as connection:
             await connection.run_sync(metadata.create_all)
             await connection.run_sync(_FEATURE_SCHEMA.create_all)
+            await connection.execute(product.insert().values(
+                id="retailer-laptop", type="laptop", name="Retailer laptop",
+                price_minor=500, currency="USD",
+            ))
         await self._seed_snapshot()
         self.controls = _CommerceControls(self.secret, self.link_secret)
 
@@ -151,10 +166,15 @@ class TestCloseout(IsolatedAsyncioTestCase):
         evidence = await run_closeout(
             self.sessions, controls, evaluation_signed_off=True,
             feature_targets=_FEATURE_TARGETS,
+            non_participant_tables=_CATALOG_TABLES,
         )
 
         async with self.sessions() as database:
             self.assertIsNone(await find_session(database, self.secret))
+            self.assertEqual(
+                await database.scalar(select(product.c.id)),
+                "retailer-laptop",
+            )
             for table in (
                 invite, shopper_link, link_delivery_job, _ORDER_TABLE,
                 _SNAPSHOT_TABLE,
@@ -184,6 +204,7 @@ class TestCloseout(IsolatedAsyncioTestCase):
             await run_closeout(
                 self.sessions, controls, evaluation_signed_off=True,
                 feature_targets=_FEATURE_TARGETS, restored=True,
+                non_participant_tables=_CATALOG_TABLES,
             )
         self.assertTrue(controls.isolated and not controls.marker)
         async with self.sessions() as database:
@@ -193,6 +214,7 @@ class TestCloseout(IsolatedAsyncioTestCase):
         evidence = await run_closeout(
             self.sessions, controls, evaluation_signed_off=True,
             feature_targets=_FEATURE_TARGETS, restored=True,
+            non_participant_tables=_CATALOG_TABLES,
         )
         self.assertTrue(evidence.restored_copy_verified and controls.isolated)
         async with self.sessions() as database:
@@ -203,6 +225,7 @@ class TestCloseout(IsolatedAsyncioTestCase):
         initial = await run_closeout(
             self.sessions, self.controls, evaluation_signed_off=True,
             feature_targets=_FEATURE_TARGETS,
+            non_participant_tables=_CATALOG_TABLES,
         )
         self.assertFalse(initial.restored_copy_verified)
         self.assertTrue(self.controls.isolated and self.controls.marker)
@@ -220,6 +243,7 @@ class TestCloseout(IsolatedAsyncioTestCase):
         evidence = await run_closeout(
             self.sessions, controls, evaluation_signed_off=True,
             feature_targets=_FEATURE_TARGETS, restored=True,
+            non_participant_tables=_CATALOG_TABLES,
         )
         self.assertEqual(controls.checkpoints, [
             ("verify:backups", 503),
@@ -245,6 +269,7 @@ class TestCloseout(IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(CloseoutError, "primary inventory"):
             await run_closeout(
                 self.sessions, controls, evaluation_signed_off=True,
+                non_participant_tables=_CATALOG_TABLES,
             )
         self.assertTrue(controls.isolated)
         self.assertIn(ExternalStore.EVALUATION, controls.stores)
@@ -255,6 +280,7 @@ class TestCloseout(IsolatedAsyncioTestCase):
             await run_closeout(
                 self.sessions, controls, evaluation_signed_off=True,
                 feature_targets=_FEATURE_TARGETS,
+                non_participant_tables=_CATALOG_TABLES,
             )
         self.assertTrue(controls.isolated)
         self.assertIn(ExternalStore.EVALUATION, controls.stores)
@@ -305,6 +331,7 @@ class TestCloseout(IsolatedAsyncioTestCase):
             await run_closeout(
                 self.sessions, controls, evaluation_signed_off=True,
                 feature_targets=(*_FEATURE_TARGETS, incomplete), restored=True,
+                non_participant_tables=_CATALOG_TABLES,
             )
 
         self.assertTrue(controls.isolated)
