@@ -29,19 +29,48 @@ alembic downgrade -1
 
 The initial revision establishes history; `001_access` adds pilot access
 tables from `001_access.sql` and depends on that baseline. The next revision
-adds staff revocation versions and the delivery outbox. Keep revisions
-static and reversible, add names to check constraints, and review
-both directions before applying a schema change. To use autogeneration once
-models exist, import them into `migrations/env.py` so they populate
-`Base.metadata` before generating the revision. Migrations do not run on API
-startup. The managed provider, release gates, and rollback procedure remain
-subject to architecture approval; the examples above are local commands.
+adds staff revocation versions and the delivery outbox. `002_catalog` adds
+catalog and private image references. Keep revisions static and reversible,
+name check constraints, and review both directions before applying a schema
+change. Import new model tables into `migrations/env.py` for autogeneration.
+Migrations do not run on API startup. The managed provider, release gates,
+and rollback procedure remain subject to architecture approval; the examples
+above are local commands.
 
 Use `UnitOfWork` for writes; let exceptions propagate out of it to roll back
 and raise `ApiError` for public failures. Optional fields/items should only
 contain explicitly safe references. For same-origin frontend integration,
 proxy `/api` to FastAPI in Vite development and route `/api` to FastAPI on the
 same HTTPS origin as the built frontend in managed environments.
+
+## Catalog and private media
+
+Apply `alembic upgrade head` and load only approved retailer data before
+enabling the storefront. Draft products and offers default to unpublished;
+unpublish a listing to remove it from storefront responses and image reads.
+An offer may have ordered product links or standalone curated details. Linked
+offers without published products are not shown. Do not advertise any pilot
+discount that checkout does not apply.
+
+Catalog imports must write `brand_search`, `model_search`, `name_search`,
+`category_search`, and `processor_search` alongside their source fields.
+Use `api.catalog.models.product_values` for inserts and partial updates of
+catalog text; it strips whitespace and applies Unicode case folding, using
+an empty search value for null text. SQLAlchemy inserts supply omitted
+search values automatically for regular bound product fields.
+
+For pilot closeout, explicitly include the reviewed retailer catalog tables
+in `non_participant_tables`: `catalog_product`, `catalog_image`,
+`catalog_popular_brand`, `catalog_offer`, and `catalog_offer_product`.
+Keep participant data out of these tables and their media objects.
+
+For local preview, set `MEDIA_LOCAL_ROOT` to an absolute, private directory
+containing curated image files, outside the public frontend and not writable
+by request handlers. Store only relative object keys and MIME types in
+`catalog_image`; visitors receive only same-origin image routes. In managed
+deployments, inject the approved private object-store adapter through
+`create_app(media_storage=...)`. The application verifies the stored image
+type against the bytes before streaming and does not redirect to the store.
 
 ## Pilot access integration
 

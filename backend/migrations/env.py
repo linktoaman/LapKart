@@ -5,15 +5,18 @@ import asyncio
 from alembic import context
 from sqlalchemy.engine import Connection
 
-from api.access.models import metadata
+from api.access.models import invite
+from api.catalog.models import product
 from api.config import Settings
 from api.db import build_engine
+
+target_metadata = list(dict.fromkeys((invite.metadata, product.metadata)))
 
 
 def _migrate(connection: Connection) -> None:
     context.configure(
         connection=connection,
-        target_metadata=metadata,
+        target_metadata=target_metadata,
         render_as_batch=connection.dialect.name == "sqlite",
     )
     with context.begin_transaction():
@@ -33,7 +36,7 @@ if context.is_offline_mode():
     url = Settings().database_dsn()
     context.configure(
         dialect_name=url.get_backend_name(),
-        target_metadata=metadata,
+        target_metadata=target_metadata,
         literal_binds=True,
     )
     with context.begin_transaction():
