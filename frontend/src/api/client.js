@@ -1,0 +1,78 @@
+const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
+const apiBase = 'https://lapkart.invalid';
+
+export class ApiError extends Error {
+  constructor(message, status = 0) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+function sameOriginPath(path) {
+  if (typeof path !== 'string' || !path.startsWith('/api/')) {
+    throw new ApiError('Invalid API path.');
+  }
+
+  const url = new URL(path, apiBase);
+  if (url.origin !== apiBase || !url.pathname.startsWith('/api/') || url.hash) {
+    throw new ApiError('Invalid API path.');
+  }
+
+  return `${url.pathname}${url.search}`;
+}
+
+export function createApiClient({ getCsrfToken, onSessionExpired } = {}) {
+  return async function request(path, { method = 'GET', headers, signal, body } = {}) {
+    const requestPath = sameOriginPath(path);
+    const requestMethod = method.toUpperCase();
+    const requestHeaders = new Headers(headers);
+    requestHeaders.set('Accept', 'application/json');
+
+    if (!safeMethods.has(requestMethod) && getCsrfToken) {
+      const token = await getCsrfToken();
+      if (token) {
+        requestHeaders.set('X-CSRF-Token', token);
+      }
+    }
+
+    let response;
+    try {
+      response = await fetch(requestPath, {
+        method: requestMethod,
+        headers: requestHeaders,
+        credentials: 'same-origin',
+        redirect: 'error',
+        signal,
+        body,
+      });
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error;
+      }
+      throw new ApiError('Could not connect to LapKart.');
+    }
+
+    if (response.status === 401) {
+      onSessionExpired?.();
+      throw new ApiError('Sign-in is required to continue.', response.status);
+    }
+    if (!response.ok) {
+      throw new ApiError('LapKart could not complete the request.', response.status);
+    }
+    if (response.status === 204 || requestMethod === 'HEAD') {
+      return null;
+    }
+
+    try {
+      return await response.json();
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error;
+      }
+      throw new ApiError('LapKart returned an unexpected response.', response.status);
+    }
+  };
+}
+
+export default createApiClient();

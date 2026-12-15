@@ -1,0 +1,49 @@
+:root {
+  color-scheme: light;
+  --font-heading: 'Cormorant Garamond Variable', Georgia, 'Times New Roman', serif;
+  --font-body: 'Lora Variable', Georgia, serif;
+  --page: #f8f6f1;
+  --surface: #fffdf9;
+  --text: #211d33;
+  --muted: #5d586d;
+  --border: #dcd6e0;
+  --border-strong: #877d95;
+  --accent: #413174;
+  --accent-hover: #302354;
+  --on-accent: #fff;
+  --accent-subtle: #eee9fa;
+  --focus: #5c41a5;
+  --success: #23563e;
+  --error: #922e43;
+  --radius: 0.625rem;
+  --gutter: 16px;
+  --content-width: 1200px;
+  --target: 44px;
+}
+
+@media (min-width: 40rem) {
+  :root { --gutter: 24px; }
+}
+
+@media (min-width: 64rem) {
+  :root { --gutter: 32px; }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #171421;
+    --surface: #211d2e;
+    --text: #f5effa;
+    --muted: #c6bfd2;
+    --border: #484155;
+    --border-strong: #9a8faa;
+    --accent: #cbb9ff;
+    --accent-hover: #e1d4ff;
+    --on-accent: #24173d;
+    --accent-subtle: #302544;
+    --focus: #d5c3ff;
+    --success: #91d5ad;
+    --error: #ffabb8;
+  }
+}
