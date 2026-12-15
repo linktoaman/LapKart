@@ -1,23 +1,27 @@
 """Verify the process health contract through the ASGI application."""
 
-from unittest import IsolatedAsyncioTestCase
-
+import pytest
 from httpx import ASGITransport, AsyncClient
 
 from api.main import app
 
 
-class TestHealth(IsolatedAsyncioTestCase):
-    """Verify the public liveness response."""
+@pytest.mark.asyncio
+async def test_health_returns_only_status_ok() -> None:
+    # c98c70bd59354fe5ae3aba450aac9f46 TASK-001 AC-001: Exact health JSON.
+    # c98c70bd59354fe5ae3aba450aac9f46 TASK-003 AC-003: Status and JSON.
+    """Verify the liveness status code and exact JSON response."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as client:
+        response = await client.get("/api/health")
 
-    async def test_health_returns_only_status_ok(self) -> None:
-        # c98c70bd59354fe5ae3aba450aac9f46 TASK-001 AC-001: Exact health JSON.
-        """Check TASK-001 AC-001's exact liveness JSON."""
-        transport = ASGITransport(app=app)
-        async with AsyncClient(
-            transport=transport, base_url="http://testserver"
-        ) as client:
-            response = await client.get("/api/health")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok"})
+    if response.status_code != 200:
+        pytest.fail(f"Expected status 200, got {response.status_code}.")
+    media_type = response.headers["content-type"].split(";", 1)[0]
+    if media_type != "application/json":
+        pytest.fail(f"Expected application/json, got {media_type!r}.")
+    payload = response.json()
+    if payload != {"status": "ok"}:
+        pytest.fail(f"Unexpected health payload: {payload!r}.")
