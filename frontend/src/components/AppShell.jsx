@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Button } from './AsyncState.jsx';
 
 const homeLinks = [{ to: '/', label: 'Home' }];
 
-function Brand() {
+function Brand({ to }) {
   return (
-    <Link className="brand" to="/">
+    <Link className="brand" to={to}>
       <span className="brand-mark" aria-hidden="true">
         <svg
           viewBox="0 0 24 24"
@@ -25,7 +26,9 @@ function Brand() {
   );
 }
 
-export default function AppShell({ children, role, navigationByRole }) {
+export default function AppShell({
+  children, role, navigationByRole, onSignOut, signingOut,
+}) {
   const { pathname } = useLocation();
   const previousPath = useRef(pathname);
   const mainRef = useRef(null);
@@ -47,11 +50,16 @@ export default function AppShell({ children, role, navigationByRole }) {
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <header className="topbar">
         <div className="container topbar-inner">
-          <Brand />
+          <Brand to={links[0]?.to ?? '/'} />
           <nav className="primary-nav" aria-label="Primary navigation">
             {links.map(({ to, label }) => (
-              <NavLink key={to} to={to} end={to === '/'}>{label}</NavLink>
+              <NavLink key={to} to={to} end>{label}</NavLink>
             ))}
+            {onSignOut && (
+              <Button variant="secondary" onClick={onSignOut} disabled={signingOut}>
+                {signingOut ? 'Signing out…' : 'Sign out'}
+              </Button>
+            )}
           </nav>
         </div>
       </header>

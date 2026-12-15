@@ -68,3 +68,16 @@ test('preserves cancellation of a health request instead of reporting a network 
   await expect(request('/api/health', { signal: controller.signal }))
     .rejects.toBe(controller.signal.reason);
 });
+
+test('uses the session forgery token on a same-origin mutation', async () => {
+  const getCsrfToken = jest.fn().mockResolvedValue('session-bound-token');
+  const client = createApiClient({ getCsrfToken });
+  fetchApi.mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+  await expect(client('/api/v1/access/sign-out', { method: 'post' })).resolves.toBeNull();
+
+  const [path, options] = fetchApi.mock.calls[0];
+  expect(path).toBe('/api/v1/access/sign-out');
+  expect(options.method).toBe('POST');
+  expect(options.headers.get('X-CSRF-Token')).toBe('session-bound-token');
+});

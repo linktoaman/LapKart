@@ -1,5 +1,6 @@
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 const apiBase = 'https://lapkart.invalid';
+export const SESSION_EXPIRED_EVENT = 'lapkart:session-expired';
 
 export class ApiError extends Error {
   constructor(message, status = 0) {
@@ -22,7 +23,7 @@ function sameOriginPath(path) {
   return `${url.pathname}${url.search}`;
 }
 
-export function createApiClient({ getCsrfToken, onSessionExpired } = {}) {
+export function createApiClient({ getCsrfToken, onSessionExpired, expectRedirect = false } = {}) {
   return async function request(path, { method = 'GET', headers, signal, body } = {}) {
     const requestPath = sameOriginPath(path);
     const requestMethod = method.toUpperCase();
@@ -42,7 +43,8 @@ export function createApiClient({ getCsrfToken, onSessionExpired } = {}) {
         method: requestMethod,
         headers: requestHeaders,
         credentials: 'same-origin',
-        redirect: 'error',
+        cache: 'no-store',
+        redirect: expectRedirect ? 'manual' : 'error',
         signal,
         body,
       });
@@ -52,6 +54,11 @@ export function createApiClient({ getCsrfToken, onSessionExpired } = {}) {
       }
       throw new ApiError('Could not connect to LapKart.');
     }
+    signal?.throwIfAborted();
+
+    if (expectRedirect && response.type === 'opaqueredirect') {
+      return null;
+    }
 
     if (response.status === 401) {
       onSessionExpired?.();
@@ -59,6 +66,9 @@ export function createApiClient({ getCsrfToken, onSessionExpired } = {}) {
     }
     if (!response.ok) {
       throw new ApiError('LapKart could not complete the request.', response.status);
+    }
+    if (expectRedirect) {
+      throw new ApiError('LapKart returned an unexpected response.', response.status);
     }
     if (response.status === 204 || requestMethod === 'HEAD') {
       return null;
@@ -75,4 +85,10 @@ export function createApiClient({ getCsrfToken, onSessionExpired } = {}) {
   };
 }
 
-export default createApiClient();
+export default createApiClient({
+  onSessionExpired() {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new window.Event(SESSION_EXPIRED_EVENT));
+    }
+  },
+});

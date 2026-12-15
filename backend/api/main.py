@@ -16,6 +16,10 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from api.access.config import AccessSettings
+from api.access.providers import AccessProviders
+from api.access.router import router as access_router
+from api.access.router import staff_browser_error_response
 from api.config import Settings
 from api.db import build_engine
 from api.errors import (
@@ -42,6 +46,7 @@ class _RequestTelemetry:
         correlation_id = uuid4().hex
         scope.setdefault("state", {})["correlation_id"] = correlation_id
         status_code: int | None = None
+        failure_type: str | None = None
         outcome = "interrupted"
 
         async def send_with_correlation(message: Message) -> None:
@@ -50,19 +55,30 @@ class _RequestTelemetry:
             if is_response_start:
                 headers = MutableHeaders(scope=message)
                 headers["X-Correlation-ID"] = correlation_id
+                if scope["path"].startswith("/api/v1/"):
+                    headers["Cache-Control"] = "no-store"
+                    headers.setdefault("Referrer-Policy", "no-referrer")
             await send(message)
             if is_response_start:
                 status_code = message["status"]
 
         try:
             with suppress(Exception):
-                await self.app(scope, receive, send_with_correlation)
+                try:
+                    await self.app(scope, receive, send_with_correlation)
+                except Exception as exc:
+                    failure_type = type(exc).__name__
+                    raise
                 outcome = "completed"
                 return
 
             if status_code is not None:
                 raise RuntimeError("Response interrupted.") from None
-            response = internal_error_response(Request(scope))
+            request = Request(scope)
+            response = (
+                staff_browser_error_response(request, 500)
+                or internal_error_response(request)
+            )
             await response(scope, receive, send_with_correlation)
             outcome = "completed"
         finally:
@@ -77,6 +93,7 @@ class _RequestTelemetry:
                         "route": getattr(route, "path", "unmatched"),
                         "result_class": result_class,
                         "outcome": outcome,
+                        "failure_type": failure_type,
                         "correlation_id": correlation_id,
                         "duration_ms": round(
                             (perf_counter() - started_at) * 1000, 2
@@ -93,6 +110,7 @@ class HealthResponse(BaseModel):
 
 
 api_v1 = APIRouter(prefix="/api/v1")
+api_v1.include_router(access_router)
 
 
 async def health() -> HealthResponse:
@@ -100,7 +118,12 @@ async def health() -> HealthResponse:
     return HealthResponse(status="ok")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    access_settings: AccessSettings | None = None,
+    access_providers: AccessProviders | None = None,
+) -> FastAPI:
     """Create the API with shared transactions and safe request telemetry."""
     runtime = settings if settings is not None else Settings()
 
@@ -122,9 +145,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application = FastAPI(
         title="LapKart API",
         lifespan=lifespan,
+        redirect_slashes=False,
         docs_url="/api/docs" if runtime.api_docs_enabled else None,
         redoc_url=None,
         openapi_url="/api/openapi.json" if runtime.api_docs_enabled else None,
+    )
+    application.state.access_settings = (
+        access_settings if access_settings is not None else AccessSettings()
+    )
+    application.state.access_providers = (
+        access_providers if access_providers is not None else AccessProviders()
+    )
+    pilot_access = application.state.access_settings
+    application.state.access_delivery_cipher = (
+        pilot_access.delivery_cipher()
+        if pilot_access.origin is not None
+        and application.state.access_providers.link_delivery is not None
+        else None
     )
     application.add_middleware(_RequestTelemetry)
     application.add_exception_handler(HTTPException, handle_http_error)
