@@ -1,0 +1,42 @@
+{
+  "invites": {
+    "shopper-returning": {
+      "shopper_id": "shopper-returning",
+      "email": "returning.shopper@example.com",
+      "email_key": "returning.shopper@example.com",
+      "revoked_at": null
+    },
+    "shopper-recovery": {
+      "shopper_id": "shopper-recovery",
+      "email": "recovery.shopper@example.com",
+      "email_key": "recovery.shopper@example.com",
+      "revoked_at": null
+    }
+  },
+  "link_states": {
+    "link-used": {
+      "shopper_id": "shopper-recovery",
+      "state": "used"
+    },
+    "link-expired": {
+      "shopper_id": "shopper-recovery",
+      "state": "expired"
+    }
+  },
+  "staff_federation_outcomes": {
+    "staff-verified-admin": {
+      "assertion": {
+        "subject": "test-retailer:pilot-admin",
+        "mfa_verified": true
+      },
+      "entitlement": {
+        "version": "test-entitlement-1"
+      }
+    }
+  },
+  "scenarios": {
+    "FAC-001": ["shopper-returning"],
+    "FAC-002": ["shopper-recovery", "link-used", "link-expired"],
+    "FAC-003": ["staff-verified-admin"]
+  }
+}
