@@ -4,9 +4,14 @@ import json
 from dataclasses import asdict
 from unittest import IsolatedAsyncioTestCase
 
+from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import Column, ForeignKey, MetaData, String, Table, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
 
 from api.access.closeout import (
     BackupStatus,
@@ -61,6 +66,50 @@ class _ResidualEvaluation(_CommerceControls):
             await super().purge(store)
 
 
+class _RestoreControls(_CommerceControls):
+    def __init__(self, session_secret: str, link_secret: str) -> None:
+        super().__init__(session_secret, link_secret)
+        self.marker_writes = 0
+        self.checkpoints: list[tuple[str, int]] = []
+        self.service_requests = 0
+        app = Starlette(routes=[Route("/probe", self._serve_probe)])
+        self.client = AsyncClient(
+            transport=ASGITransport(app=app), base_url="https://restore.test"
+        )
+
+    async def _serve_probe(self, _request: Request) -> Response:
+        if self.isolated:
+            return Response(status_code=503)
+        self.service_requests += 1
+        return Response(status_code=204)
+
+    async def probe_service(self) -> int:
+        return (await self.client.get("/probe")).status_code
+
+    async def _checkpoint(self, phase: str) -> None:
+        self.checkpoints.append((phase, await self.probe_service()))
+
+    async def write_closure_marker(self) -> None:
+        self.marker_writes += 1
+        await super().write_closure_marker()
+
+    async def purge(self, store: ExternalStore) -> None:
+        await self._checkpoint(f"purge:{store.value}")
+        await super().purge(store)
+
+    async def verify_primary(self, database: AsyncSession) -> bool:
+        await self._checkpoint("verify:primary")
+        return await super().verify_primary(database)
+
+    async def verify_absence(self, store: ExternalStore) -> bool:
+        await self._checkpoint(f"verify:{store.value}")
+        return await super().verify_absence(store)
+
+    async def verify_backups(self) -> BackupStatus:
+        await self._checkpoint("verify:backups")
+        return await super().verify_backups()
+
+
 class TestCloseout(IsolatedAsyncioTestCase):
     """Check evidence, registration, and the isolated restore gate."""
 
@@ -74,6 +123,10 @@ class TestCloseout(IsolatedAsyncioTestCase):
         async with engine.begin() as connection:
             await connection.run_sync(metadata.create_all)
             await connection.run_sync(_FEATURE_SCHEMA.create_all)
+        await self._seed_snapshot()
+        self.controls = _CommerceControls(self.secret, self.link_secret)
+
+    async def _seed_snapshot(self) -> None:
         async with self.sessions.begin() as database:
             self.shopper_id, self.secret, self.link_secret = (
                 await _seed_synthetic_access(database, _EMAIL)
@@ -84,7 +137,6 @@ class TestCloseout(IsolatedAsyncioTestCase):
             await database.execute(_SNAPSHOT_TABLE.insert().values(
                 order_key=_ORDER,
             ))
-        self.controls = _CommerceControls(self.secret, self.link_secret)
 
     async def test_closeout_returns_only_fixed_evidence(self) -> None:
         """Run fde170a01c1c40b1b40bfb368adfda85, TASK-003, AC-005.
@@ -145,6 +197,48 @@ class TestCloseout(IsolatedAsyncioTestCase):
         self.assertTrue(evidence.restored_copy_verified and controls.isolated)
         async with self.sessions() as database:
             self.assertIsNone(await find_session(database, self.secret))
+
+    async def test_restored_copy_repeats_purge_without_reopening(self) -> None:
+        """Keep a reseeded copy isolated through repeat purge and evidence."""
+        initial = await run_closeout(
+            self.sessions, self.controls, evaluation_signed_off=True,
+            feature_targets=_FEATURE_TARGETS,
+        )
+        self.assertFalse(initial.restored_copy_verified)
+        self.assertTrue(self.controls.isolated and self.controls.marker)
+
+        await self._seed_snapshot()
+        controls = _RestoreControls(self.secret, self.link_secret)
+        self.addAsyncCleanup(controls.client.aclose)
+        controls.marker = self.controls.marker
+        controls.stores[ExternalStore.EVALUATION] = self.shopper_id
+        self.assertFalse(controls.isolated)
+        async with self.sessions() as database:
+            self.assertIsNotNone(await find_session(database, self.secret))
+        self.assertIn(ExternalStore.EVALUATION, controls.stores)
+
+        evidence = await run_closeout(
+            self.sessions, controls, evaluation_signed_off=True,
+            feature_targets=_FEATURE_TARGETS, restored=True,
+        )
+        self.assertEqual(controls.checkpoints, [
+            ("verify:backups", 503),
+            *((f"purge:{store.value}", 503) for store in ExternalStore),
+            ("verify:primary", 503),
+            *((f"verify:{store.value}", 503) for store in ExternalStore),
+            ("verify:backups", 503),
+        ])
+        self.assertEqual(controls.marker_writes, 0)
+        self.assertTrue(controls.marker)
+        self.assertTrue(controls.isolated)
+        self.assertFalse(controls.stores)
+        self.assertTrue(evidence.restored_copy_verified)
+        self.assertEqual(evidence.checks_passed, initial.checks_passed)
+        self.assertEqual(evidence.backup_status, initial.backup_status)
+        self.assertEqual(await controls.probe_service(), 503)
+        self.assertEqual(controls.service_requests, 0)
+        async with self.sessions() as database:
+            self.assertTrue(await controls.verify_primary(database))
 
     async def test_unregistered_store_blocks_closeout(self) -> None:
         controls = self.controls
