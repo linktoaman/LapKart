@@ -1,7 +1,9 @@
-"""Exercise access and closeout against a migrated database."""
+"""Exercise concurrent redemption against migrated databases."""
 
 import asyncio
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest import TestCase
 from urllib.parse import urlsplit
@@ -17,34 +19,20 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import URL, Connection
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from api.access.closeout import (
-    ExternalStore,
-    _seed_synthetic_access,
-    _SyntheticControls,
-    run_closeout,
-)
 from api.access.config import AccessSettings
 from api.access.delivery import deliver_next
 from api.access.guards import SESSION_COOKIE
-from api.access.models import (
-    federation_flow,
-    invite,
-    link_delivery_job,
-    session,
-    shopper_link,
-)
+from api.access.models import session
 from api.access.providers import AccessProviders
-from api.access.service import (
-    new_secret,
-    provision_invite,
-    save_federation_flow,
-)
+from api.access.service import provision_invite
 from api.config import BACKEND_ROOT, Settings
 from api.db import build_engine
 from api.main import create_app
 
 _ORIGIN = "https://pilot.example"
 _ACCESS = "/api/v1/access"
+_POSTGRES_URL = os.environ.get("ACCESS_TEST_POSTGRES_URL", "").strip()
+_BACKENDS = ("sqlite", "postgresql") if _POSTGRES_URL else ("sqlite",)
 
 
 class _Mailbox:
@@ -60,20 +48,24 @@ def _upgrade(connection: Connection) -> None:
     command.upgrade(config, "head")
 
 
-@pytest.mark.asyncio
-async def test_concurrent_redeem_creates_one_session(tmp_path: Path) -> None:
-    """Submit the same link concurrently against the migrated schema."""
-    url = os.environ.get("ACCESS_TEST_POSTGRES_URL", "").strip()
-    if not url:
+@asynccontextmanager
+async def _migrated_runtime(
+    backend: str, tmp_path: Path,
+) -> AsyncIterator[Settings]:
+    if backend == "sqlite":
         sqlite_url = URL.create(
             "sqlite+aiosqlite", database=str(tmp_path / "access.db")
         )
-        await _exercise_migrated_schema(Settings(
+        runtime = Settings(
             database_url=SecretStr(sqlite_url.render_as_string()),
             database_mode="local",
-        ))
+        )
+        await _migrate(runtime)
+        yield runtime
         return
-    runtime = Settings(database_url=SecretStr(url), database_mode="managed")
+    runtime = Settings(
+        database_url=SecretStr(_POSTGRES_URL), database_mode="managed"
+    )
     schema = f"access_test_{uuid4().hex}"
     database_url = runtime.database_dsn()
     options = database_url.query.get("options", "")
@@ -100,8 +92,7 @@ async def test_concurrent_redeem_creates_one_session(tmp_path: Path) -> None:
         await admin_engine.dispose()
 
 
-async def _exercise_migrated_schema(runtime: Settings) -> None:
-    check = TestCase()
+async def _migrate(runtime: Settings) -> None:
     engine = build_engine(runtime)
     try:
         async with engine.begin() as connection:
@@ -111,13 +102,17 @@ async def _exercise_migrated_schema(runtime: Settings) -> None:
 
 
 @pytest.mark.asyncio
-async def test_concurrent_redemption_creates_one_session() -> None:
+@pytest.mark.parametrize("backend", _BACKENDS)
+async def test_concurrent_redemption_creates_one_session(
+    backend: str, tmp_path: Path,
+) -> None:
     """Submit the same link concurrently against the migrated schema."""
-    async with _migrated_runtime() as runtime:
+    async with _migrated_runtime(backend, tmp_path) as runtime:
         await _exercise_redemption(runtime)
 
 
 async def _exercise_redemption(runtime: Settings) -> None:
+    check = TestCase()
     mailbox = _Mailbox()
     key = Fernet.generate_key()
     app = create_app(
