@@ -1,0 +1,78 @@
+import { useEffect, useRef } from 'react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
+
+const homeLinks = [{ to: '/', label: 'Home' }];
+
+function Brand() {
+  return (
+    <Link className="brand" to="/">
+      <span className="brand-mark" aria-hidden="true">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          focusable="false"
+        >
+          <path d="M5 16V6h14v10M5 16l-2 3h18l-2-3H5" />
+          <path d="M10 13l1.5-1.5L13 13l2-2" />
+        </svg>
+      </span>
+      LapKart
+    </Link>
+  );
+}
+
+export default function AppShell({ children, role, navigationByRole }) {
+  const { pathname } = useLocation();
+  const previousPath = useRef(pathname);
+  const mainRef = useRef(null);
+  const links = role && Object.hasOwn(navigationByRole ?? {}, role)
+    ? navigationByRole[role]
+    : homeLinks;
+
+  useEffect(() => {
+    if (previousPath.current !== pathname) {
+      previousPath.current = pathname;
+      const main = mainRef.current;
+      const heading = main?.querySelector('h1[tabindex="-1"]');
+      (heading ?? main)?.focus();
+    }
+  }, [pathname]);
+
+  return (
+    <div className="app-shell">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
+      <header className="topbar">
+        <div className="container topbar-inner">
+          <Brand />
+          <nav className="primary-nav" aria-label="Primary navigation">
+            {links.map(({ to, label }) => (
+              <NavLink key={to} to={to} end={to === '/'}>{label}</NavLink>
+            ))}
+          </nav>
+        </div>
+      </header>
+
+      <aside className="pilot-notice" aria-label="Pilot notice">
+        <div className="container notice-inner">
+          <strong>Invite-only pilot</strong>
+          <span>Orders are simulated. No payments or shipments take place.</span>
+        </div>
+      </aside>
+
+      <main className="container page-content" id="main-content" ref={mainRef} tabIndex={-1}>
+        {children}
+      </main>
+
+      <footer className="site-footer">
+        <div className="container footer-inner">
+          <span className="footer-brand">LapKart</span>
+          <span>Retail pilot · No real purchases or fulfillment</span>
+        </div>
+      </footer>
+    </div>
+  );
+}

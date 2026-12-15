@@ -1,0 +1,146 @@
+"""Expose the LapKart FastAPI application."""
+
+import json
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from time import perf_counter
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from api.config import Settings
+from api.db import build_engine
+from api.errors import (
+    handle_http_error,
+    handle_validation_error,
+    internal_error_response,
+)
+
+_request_logger = logging.getLogger("uvicorn.error.lapkart")
+
+
+class _RequestTelemetry:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(
+        self, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started_at = perf_counter()
+        correlation_id = uuid4().hex
+        scope.setdefault("state", {})["correlation_id"] = correlation_id
+        status_code: int | None = None
+        outcome = "interrupted"
+
+        async def send_with_correlation(message: Message) -> None:
+            nonlocal status_code
+            is_response_start = message["type"] == "http.response.start"
+            if is_response_start:
+                headers = MutableHeaders(scope=message)
+                headers["X-Correlation-ID"] = correlation_id
+            await send(message)
+            if is_response_start:
+                status_code = message["status"]
+
+        try:
+            with suppress(Exception):
+                await self.app(scope, receive, send_with_correlation)
+                outcome = "completed"
+                return
+
+            if status_code is not None:
+                raise RuntimeError("Response interrupted.") from None
+            response = internal_error_response(Request(scope))
+            await response(scope, receive, send_with_correlation)
+            outcome = "completed"
+        finally:
+            route = scope.get("route")
+            result_class = (
+                f"{status_code // 100}xx" if status_code else "no_response"
+            )
+            _request_logger.info(
+                "%s",
+                json.dumps(
+                    {
+                        "route": getattr(route, "path", "unmatched"),
+                        "result_class": result_class,
+                        "outcome": outcome,
+                        "correlation_id": correlation_id,
+                        "duration_ms": round(
+                            (perf_counter() - started_at) * 1000, 2
+                        ),
+                    }
+                ),
+            )
+
+
+class HealthResponse(BaseModel):
+    """Represent a process-only liveness response."""
+
+    status: Literal["ok"]
+
+
+api_v1 = APIRouter(prefix="/api/v1")
+
+
+async def health() -> HealthResponse:
+    """Report liveness without querying dependencies."""
+    return HealthResponse(status="ok")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create the API with shared transactions and safe request telemetry."""
+    runtime = settings if settings is not None else Settings()
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        engine = build_engine(runtime)
+        application.state.session_factory = async_sessionmaker(
+            engine, expire_on_commit=False
+        )
+        access_logger = logging.getLogger("uvicorn.access")
+        was_disabled = access_logger.disabled
+        access_logger.disabled = True
+        try:
+            yield
+        finally:
+            access_logger.disabled = was_disabled
+            await engine.dispose()
+
+    application = FastAPI(
+        title="LapKart API",
+        lifespan=lifespan,
+        docs_url="/api/docs" if runtime.api_docs_enabled else None,
+        redoc_url=None,
+        openapi_url="/api/openapi.json" if runtime.api_docs_enabled else None,
+    )
+    application.add_middleware(_RequestTelemetry)
+    application.add_exception_handler(HTTPException, handle_http_error)
+    application.add_exception_handler(
+        RequestValidationError, handle_validation_error
+    )
+    application.add_api_route(
+        "/api/health",
+        health,
+        methods=["GET"],
+        response_model=HealthResponse,
+        status_code=200,
+        tags=["health"],
+    )
+    application.include_router(api_v1)
+    return application
+
+
+app = create_app()
