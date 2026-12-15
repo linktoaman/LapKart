@@ -140,6 +140,43 @@ a { color: var(--accent); }
 
 .intro > .button { margin-top: 0.75rem; }
 
+.access-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(1.5rem, 4vw, 4rem);
+  align-items: center;
+  padding: clamp(1.25rem, 5vw, 4rem);
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, #21183d, #352461);
+  color: #fffaf8;
+}
+
+.access-hero > div:first-child p { max-width: 36ch; }
+.access-hero > div:first-child .eyebrow { color: #dfd1ff; }
+.access-hero > .card { color: var(--text); }
+
+.access-panel {
+  max-width: 40rem;
+  margin-inline: auto;
+}
+
+.access-form {
+  display: grid;
+  gap: 0.75rem;
+  margin-block: 1rem;
+}
+
+.access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+
+@media (min-width: 52rem) {
+  .access-hero { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+}
+
 .card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));

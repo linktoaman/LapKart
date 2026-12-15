@@ -19,6 +19,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from api.access.config import AccessSettings
 from api.access.providers import AccessProviders
 from api.access.router import router as access_router
+from api.access.router import staff_browser_error_response
 from api.config import Settings
 from api.db import build_engine
 from api.errors import (
@@ -45,6 +46,7 @@ class _RequestTelemetry:
         correlation_id = uuid4().hex
         scope.setdefault("state", {})["correlation_id"] = correlation_id
         status_code: int | None = None
+        failure_type: str | None = None
         outcome = "interrupted"
 
         async def send_with_correlation(message: Message) -> None:
@@ -62,13 +64,21 @@ class _RequestTelemetry:
 
         try:
             with suppress(Exception):
-                await self.app(scope, receive, send_with_correlation)
+                try:
+                    await self.app(scope, receive, send_with_correlation)
+                except Exception as exc:
+                    failure_type = type(exc).__name__
+                    raise
                 outcome = "completed"
                 return
 
             if status_code is not None:
                 raise RuntimeError("Response interrupted.") from None
-            response = internal_error_response(Request(scope))
+            request = Request(scope)
+            response = (
+                staff_browser_error_response(request, 500)
+                or internal_error_response(request)
+            )
             await response(scope, receive, send_with_correlation)
             outcome = "completed"
         finally:
@@ -83,6 +93,7 @@ class _RequestTelemetry:
                         "route": getattr(route, "path", "unmatched"),
                         "result_class": result_class,
                         "outcome": outcome,
+                        "failure_type": failure_type,
                         "correlation_id": correlation_id,
                         "duration_ms": round(
                             (perf_counter() - started_at) * 1000, 2

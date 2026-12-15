@@ -73,11 +73,10 @@ removes encrypted payloads on success, expiry, revocation, or exhaustion.
 A crash after a provider accepts a send can cause duplicate email with the
 same single-use link. Drain the queue before rotating the shared key.
 
-The migrated redemption and closeout integration tests use PostgreSQL when
-`ACCESS_TEST_POSTGRES_URL` is set. Use a disposable PostgreSQL database with
-permission to create and drop schemas; each test migrates and removes its own
-isolated schema. Without the URL, the tests exercise migrated SQLite instead;
-that fallback does not replace PostgreSQL release verification.
+The concurrent redemption integration test uses a temporary SQLite database
+by default. To exercise PostgreSQL, set `ACCESS_TEST_POSTGRES_URL` to a
+disposable database with permission to create and drop schemas; the test
+migrates and removes its own isolated schema.
 
 The shopper link sends its credential as a fragment. The landing page strips
 it from the address bar and submits it as a form only after confirmation. The

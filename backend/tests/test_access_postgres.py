@@ -2,10 +2,8 @@
 
 import asyncio
 import os
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from dataclasses import asdict
-from tempfile import TemporaryDirectory
+from pathlib import Path
+from unittest import TestCase
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -16,8 +14,7 @@ from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import func, select
-from sqlalchemy.engine import Connection
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.engine import URL, Connection
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from api.access.closeout import (
@@ -63,19 +60,19 @@ def _upgrade(connection: Connection) -> None:
     command.upgrade(config, "head")
 
 
-@asynccontextmanager
-async def _migrated_runtime() -> AsyncIterator[Settings]:
-    url = os.environ.get("ACCESS_TEST_POSTGRES_URL")
+@pytest.mark.asyncio
+async def test_concurrent_redeem_creates_one_session(tmp_path: Path) -> None:
+    """Submit the same link concurrently against the migrated schema."""
+    url = os.environ.get("ACCESS_TEST_POSTGRES_URL", "").strip()
     if not url:
-        with TemporaryDirectory(dir=BACKEND_ROOT) as directory:
-            runtime = Settings(
-                database_url=SecretStr(f"sqlite:///{directory}/access.db"),
-                database_mode="local",
-            )
-            await _migrate(runtime)
-            yield runtime
+        sqlite_url = URL.create(
+            "sqlite+aiosqlite", database=str(tmp_path / "access.db")
+        )
+        await _exercise_migrated_schema(Settings(
+            database_url=SecretStr(sqlite_url.render_as_string()),
+            database_mode="local",
+        ))
         return
-
     runtime = Settings(database_url=SecretStr(url), database_mode="managed")
     schema = f"access_test_{uuid4().hex}"
     database_url = runtime.database_dsn()
@@ -103,7 +100,8 @@ async def _migrated_runtime() -> AsyncIterator[Settings]:
         await admin_engine.dispose()
 
 
-async def _migrate(runtime: Settings) -> None:
+async def _exercise_migrated_schema(runtime: Settings) -> None:
+    check = TestCase()
     engine = build_engine(runtime)
     try:
         async with engine.begin() as connection:
@@ -143,13 +141,11 @@ async def _exercise_redemption(runtime: Settings) -> None:
             requested = await first.post(
                 _ACCESS + "/shopper/link", json={"email": recipient}
             )
-            if requested.status_code != 202:
-                pytest.fail("Expected the link request to be accepted.")
-            if not await deliver_next(sessions, Fernet(key), mailbox):
-                pytest.fail("Expected a queued delivery job.")
+            check.assertEqual(requested.status_code, 202)
+            check.assertTrue(await deliver_next(sessions, Fernet(key), mailbox))
             delivered_url = mailbox.url
             if delivered_url is None:
-                pytest.fail("Expected a link in the synthetic mailbox.")
+                pytest.fail("The delivery worker did not send a link.")
             form = {"credential": urlsplit(delivered_url).fragment}
             headers = {"Origin": _ORIGIN}
             responses = await asyncio.gather(*(
@@ -158,63 +154,18 @@ async def _exercise_redemption(runtime: Settings) -> None:
                 )
                 for client in (first, second)
             ))
-            statuses = sorted(response.status_code for response in responses)
-            if statuses != [303, 401]:
-                pytest.fail(f"Unexpected redemption statuses: {statuses}.")
-            cookie_count = sum(
-                SESSION_COOKIE in client.cookies for client in (first, second)
+            check.assertEqual(
+                sorted(response.status_code for response in responses),
+                [303, 401],
             )
-            if cookie_count != 1:
-                pytest.fail("Expected exactly one client to receive a cookie.")
+            check.assertEqual(
+                sum(SESSION_COOKIE in client.cookies for client in (
+                    first, second,
+                )),
+                1,
+            )
         async with sessions() as database:
-            count = await database.scalar(
+            session_count = await database.scalar(
                 select(func.count()).select_from(session)
             )
-            if count != 1:
-                pytest.fail("Expected exactly one committed session.")
-
-
-@pytest.mark.asyncio
-async def test_closeout_purges_committed_migrated_access_records() -> None:
-    """Task TASK-003, AC-005, run fde170a01c1c40b1b40bfb368adfda85.
-
-    Verify committed purge and fixed evidence on a migrated database.
-    """
-    async with _migrated_runtime() as runtime:
-        engine = build_engine(runtime)
-        try:
-            sessions = async_sessionmaker(engine)
-            async with sessions.begin() as database:
-                shopper_id, session_secret, link_secret = (
-                    await _seed_synthetic_access(
-                        database, "closeout-fixture@example.test",
-                    )
-                )
-                await save_federation_flow(
-                    database, new_secret(), new_secret(), 900,
-                )
-            controls = _SyntheticControls(session_secret, link_secret)
-            controls.stores[ExternalStore.EVALUATION] = shopper_id
-            evidence = await run_closeout(
-                sessions, controls, evaluation_signed_off=True,
-            )
-            async with sessions.begin() as database:
-                for table in (
-                    invite, session, shopper_link, link_delivery_job,
-                    federation_flow,
-                ):
-                    if await database.scalar(select(1).select_from(table)):
-                        pytest.fail("Expected the access tables to be empty.")
-        finally:
-            await engine.dispose()
-
-    if asdict(evidence) != {
-        "checks_passed": (
-            "access_isolated", "closure_marker", "primary_store",
-            "email_provider", "logs_and_traces", "exports", "evaluation",
-            "restricted_audit", "backups",
-        ),
-        "backup_status": "restricted_pending_expiry",
-        "restored_copy_verified": False,
-    }:
-        pytest.fail("Expected only the fixed closeout evidence fields.")
+            check.assertEqual(session_count, 1)

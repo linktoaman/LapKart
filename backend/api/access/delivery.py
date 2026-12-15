@@ -83,7 +83,9 @@ async def deliver_next(
                 url = cipher.decrypt(queued.encrypted_url).decode()
                 await provider.send_link(recipient, url)
             sent = True
-        except (InvalidToken, ProviderUnavailable, TimeoutError, UnicodeError):
+        except (
+            InvalidToken, ProviderUnavailable, TimeoutError, UnicodeDecodeError
+        ):
             _LOGGER.warning("Shopper link delivery attempt failed.")
 
     owned = (

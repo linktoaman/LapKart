@@ -1,12 +1,16 @@
 """Expose shopper and staff access flows without revealing credentials."""
 
 from base64 import b64encode
+from collections.abc import Awaitable, Callable
 from hashlib import sha256
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Form, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from api.access import service
@@ -24,11 +28,63 @@ from api.access.providers import (
 from api.db import UnitOfWork
 from api.errors import ApiError, ErrorEnvelope
 
-router = APIRouter(prefix="/access", tags=["access"])
 _LINK_PATH = "/api/v1/access/shopper/link"
 _REDEEM_PATH = "/api/v1/access/shopper/redeem"
 _CALLBACK_PATH = "/api/v1/access/admin/callback"
+_STAFF_BROWSER_PATHS = {_CALLBACK_PATH, "/api/v1/access/admin/sign-in"}
 _FLOW_COOKIE = "__Host-lapkart-federation"
+
+
+def _accepts_html(request: Request) -> bool:
+    return any(
+        item.partition(";")[0].strip().lower() == "text/html"
+        for item in request.headers.get("accept", "").split(",")
+    )
+
+
+def staff_browser_error_response(
+    request: Request, status_code: int
+) -> RedirectResponse | None:
+    """Return staff browser failures to entry without exposing details."""
+    if (
+        request.method != "GET"
+        or request.url.path not in _STAFF_BROWSER_PATHS
+        or not _accepts_html(request)
+    ):
+        return None
+    reason = "unavailable" if status_code >= 500 else "denied"
+    response = RedirectResponse(
+        f"/admin/sign-in?error={reason}", status_code=303
+    )
+    _clear_cookie(response, _FLOW_COOKIE)
+    return response
+
+
+class AccessRoute(APIRoute):
+    """Return staff browser failures to the entry page, not a JSON screen."""
+
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        """Keep API error responses unchanged for non-browser callers."""
+        handle = super().get_route_handler()
+
+        async def handle_access(request: Request) -> Response:
+            try:
+                return await handle(request)
+            except (HTTPException, RequestValidationError) as exc:
+                status_code = (
+                    exc.status_code if isinstance(exc, HTTPException) else 422
+                )
+                response = staff_browser_error_response(request, status_code)
+                if response is None:
+                    raise
+                return response
+
+        return handle_access
+
+
+router = APIRouter(
+    prefix="/access", tags=["access"], route_class=AccessRoute
+)
 
 
 def _redirect_to(destination: str) -> dict:
@@ -150,13 +206,21 @@ async def request_link(
     return LinkAcknowledgment()
 
 
-@router.get("/shopper/link", response_class=HTMLResponse)
-async def link_landing() -> HTMLResponse:
+@router.get(
+    "/shopper/link", response_class=HTMLResponse,
+    responses={303: _redirect_to("Same-origin shopper confirmation.")},
+)
+async def link_landing(request: Request) -> Response:
     """Render a deliberate confirmation without reading the credential."""
+    if _accepts_html(request):
+        return RedirectResponse(
+            "/sign-in/link", status_code=303, headers={"Vary": "Accept"}
+        )
     return HTMLResponse(
         _LANDING_PAGE,
         headers={
             "Referrer-Policy": "origin",
+            "Vary": "Accept",
             "Content-Security-Policy": (
                 f"default-src 'none'; script-src 'sha256-{_LANDING_HASH}'; "
                 "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
