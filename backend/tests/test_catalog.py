@@ -1,4 +1,4 @@
-"""Verify that publication and filter rules agree across shopper reads."""
+"""Verify publication and filter rules across anonymous storefront reads."""
 
 from base64 import b64decode
 from collections.abc import AsyncIterator, Iterator
@@ -10,14 +10,12 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from httpx import AsyncClient
-from identity_fixture import fixture_client
+from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
-from sqlalchemy import insert, update
+from sqlalchemy import delete, insert, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from api.access.guards import Identity
 from api.catalog.models import (
     image,
     offer,
@@ -33,6 +31,7 @@ from api.main import create_app
 from api.media.service import LocalMediaStorage
 
 _CATALOG = "/api/v1/products"
+_STORAGE_KEY = "private-image"
 _BRANDS = ("Dell", "HP", "Lenovo", "ASUS", "Apple")
 _ACCESSORY_CATEGORIES = (
     "Mice", "Keyboards", "Laptop bags", "Headphones", "Cooling pads",
@@ -64,7 +63,7 @@ _MATCH = {
 @pytest.fixture
 def storefront_app(tmp_path: Path) -> Iterator[FastAPI]:
     """Provide an isolated app and clear catalog dependency overrides."""
-    (tmp_path / "private-image.png").write_bytes(_IMAGE)
+    (tmp_path / _STORAGE_KEY).write_bytes(_IMAGE)
     app = create_app(
         Settings(database_mode="local", database_url=SecretStr("sqlite://")),
         media_storage=LocalMediaStorage(tmp_path),
@@ -107,7 +106,7 @@ async def storefront(storefront_app: FastAPI) -> AsyncIterator[Storefront]:
             await database.execute(insert(image), [
                 {
                     "product_id": product_id, "id": "cover", "alt": "Cover",
-                    "storage_key": "private-image.png",
+                    "storage_key": _STORAGE_KEY,
                     "content_type": "image/png",
                 }
                 for product_id in ("match-a", "unlisted")
@@ -127,15 +126,17 @@ async def storefront(storefront_app: FastAPI) -> AsyncIterator[Storefront]:
                 {"offer_id": "curated", "product_id": "match-a"},
                 {"offer_id": "curated", "product_id": "unlisted"},
             ])
-        async with fixture_client(app, Identity("shopper")) as client:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="https://testserver",
+        ) as client:
             yield client, session_factory
 
 
 @pytest.mark.asyncio
 async def test_catalog_intersects_filters(storefront: Storefront) -> None:
-    """69e3309f9046496ba23ce33f84535b99 TASK-001 AC-001.
+    """Run 7f2eed6ce94b4715afac20d347f176dc, TASK-001, AC-001.
 
-    Check every facet intersects and hidden matches never enter a page.
+    Check anonymous typed filters, empty results, and publication.
     """
     client, session_factory = storefront
     check = TestCase()
@@ -193,11 +194,11 @@ async def test_catalog_intersects_filters(storefront: Storefront) -> None:
 
 @pytest.mark.asyncio
 async def test_unlisted_records_stay_out_of_home_detail_and_media(
-    storefront: Storefront, storefront_app: FastAPI,
+    storefront: Storefront,
 ) -> None:
-    """69e3309f9046496ba23ce33f84535b99 TASK-001 AC-001.
+    """Run 7f2eed6ce94b4715afac20d347f176dc, TASK-001, AC-001.
 
-    Check merchandising, detail, and media apply current publication.
+    Check public merchandising, detail, and media use current publication.
     """
     client, session_factory = storefront
     check = TestCase()
@@ -227,12 +228,23 @@ async def test_unlisted_records_stay_out_of_home_detail_and_media(
     refs = detail.raise_for_status().json()["images"]
     url = f"{_CATALOG}/match-a/images/cover"
     check.assertEqual(refs, [{"id": "cover", "alt": "Cover", "url": url}])
-    mismatch = await client.get(f"{_CATALOG}/match-b/images/cover")
-    check.assertEqual(mismatch.status_code, 404)
+    for product_id, image_id in (
+        ("match-b", "cover"),
+        ("unlisted", "cover"),
+        ("missing", "cover"),
+        ("match-a", _STORAGE_KEY),
+    ):
+        with check.subTest(product_id=product_id, image_id=image_id):
+            unavailable = await client.get(
+                f"{_CATALOG}/{product_id}/images/{image_id}",
+            )
+            check.assertEqual(unavailable.status_code, 404)
+            check.assertEqual(unavailable.json()["code"], "not_found")
     media = await client.get(url)
     check.assertEqual(media.raise_for_status().content, _IMAGE)
     check.assertEqual(media.headers["content-type"], "image/png")
     check.assertEqual(media.headers["cache-control"], "private, no-store")
+    check.assertEqual(media.headers["x-content-type-options"], "nosniff")
 
     async with session_factory.begin() as database:
         await database.execute(
@@ -242,8 +254,34 @@ async def test_unlisted_records_stay_out_of_home_detail_and_media(
     check.assertEqual((await client.get(url)).status_code, 404)
     removed_detail = await client.get(f"{_CATALOG}/match-a")
     check.assertEqual(removed_detail.status_code, 404)
-    async with fixture_client(storefront_app) as anonymous:
-        check.assertEqual((await anonymous.get(url)).status_code, 401)
+
+
+@pytest.mark.asyncio
+async def test_removed_image_association_stops_serving_existing_object(
+    storefront: Storefront, tmp_path: Path,
+) -> None:
+    """Run 7f2eed6ce94b4715afac20d347f176dc, TASK-001, AC-001.
+
+    Check removing a mapping hides its bytes but not the public listing.
+    """
+    client, session_factory = storefront
+    check = TestCase()
+    detail_url = f"{_CATALOG}/match-a"
+    media_url = f"{detail_url}/images/cover"
+    media = await client.get(media_url)
+    check.assertEqual(media.raise_for_status().content, _IMAGE)
+
+    async with session_factory.begin() as database:
+        await database.execute(delete(image).where(
+            image.c.product_id == "match-a", image.c.id == "cover",
+        ))
+
+    check.assertTrue((tmp_path / _STORAGE_KEY).is_file())
+    unavailable = await client.get(media_url)
+    check.assertEqual(unavailable.status_code, 404)
+    check.assertEqual(unavailable.json()["code"], "not_found")
+    detail = await client.get(detail_url)
+    check.assertEqual(detail.raise_for_status().json()["images"], [])
 
 
 @pytest.mark.asyncio
@@ -278,7 +316,10 @@ async def test_empty_catalog_is_not_a_failed_read(
 async def test_home_links_open_five_brands_and_six_accessory_categories(
     storefront: Storefront,
 ) -> None:
-    """FEAT-002 TASK-003: Check every required browse link has stock data."""
+    """Run 7f2eed6ce94b4715afac20d347f176dc, TASK-001, AC-001.
+
+    Check anonymous browse links expose stock, including zero stock.
+    """
     client, session_factory = storefront
     check = TestCase()
     async with session_factory.begin() as database:
@@ -339,7 +380,7 @@ async def test_media_rejects_missing_and_mislabeled_objects(
     """FEAT-002 TASK-003: Serve no image for missing or invalid bytes."""
     client, _session_factory = storefront
     check = TestCase()
-    media_file = tmp_path / "private-image.png"
+    media_file = tmp_path / _STORAGE_KEY
     media_url = f"{_CATALOG}/match-a/images/cover"
     media_file.write_bytes(b"Not a raster image.")
     invalid = await client.get(media_url)

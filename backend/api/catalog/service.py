@@ -27,6 +27,7 @@ from api.catalog.schemas import (
     Product,
     ProductSpecs,
 )
+from api.media.service import StoredImage
 
 
 async def lock_products(
@@ -196,14 +197,17 @@ async def get_product(
 
 async def get_published_image(
     database: AsyncSession, product_id: str, image_id: str,
-) -> tuple[str, str] | None:
-    """Resolve a private object key only for a currently visible pair."""
-    query = published_products(image.c.storage_key, image.c.content_type)
-    query = query.select_from(product.join(image)).where(
-        product.c.id == product_id, image.c.id == image_id,
+) -> StoredImage | None:
+    """Resolve storage metadata for a current published association only."""
+    query = (
+        published_products(image.c.storage_key, image.c.content_type)
+        .select_from(product.join(image, image.c.product_id == product.c.id))
+        .where(product.c.id == product_id, image.c.id == image_id)
     )
     row = (await database.execute(query)).one_or_none()
-    return (row.storage_key, row.content_type) if row is not None else None
+    if row is None:
+        return None
+    return StoredImage(key=row.storage_key, content_type=row.content_type)
 
 
 def _catalog_link(display: str, field: str, route: str) -> CatalogLink:

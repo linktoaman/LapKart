@@ -1,4 +1,4 @@
-"""Expose protected storefront and product-image endpoints."""
+"""Expose public storefront and published product-image endpoints."""
 
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
@@ -7,7 +7,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import StreamingResponse
 
-from api.access.guards import ListingIdentity
 from api.catalog import service
 from api.catalog.schemas import (
     CatalogFilters,
@@ -22,8 +21,7 @@ from api.media.service import (
     MediaNotFound,
     MediaStorage,
     MediaUnavailable,
-    stream_image,
-    verify_image,
+    open_image_stream,
 )
 
 router = APIRouter(tags=["catalog"])
@@ -35,14 +33,13 @@ async def _media_resources() -> AsyncIterator[AsyncExitStack]:
 
 
 @router.get("/home", response_model=Home, summary="Read curated home sections")
-async def home(_identity: ListingIdentity, database: UnitOfWork) -> Home:
+async def home(database: UnitOfWork) -> Home:
     """Return merchandising for current published listings."""
     return await service.get_home(database)
 
 
 @router.get("/products", response_model=CatalogPage, summary="Search catalog")
 async def products(
-    _identity: ListingIdentity,
     database: UnitOfWork,
     filters: Annotated[CatalogFilters, Query()],
 ) -> CatalogPage:
@@ -55,7 +52,7 @@ async def products(
     responses={404: {"description": "Listing unavailable"}},
 )
 async def product_detail(
-    id: CatalogId, _identity: ListingIdentity, database: UnitOfWork,
+    id: CatalogId, database: UnitOfWork,
 ) -> Product:
     """Return the product only while it is published."""
     item = await service.get_product(database, id)
@@ -67,7 +64,7 @@ async def product_detail(
 @router.get(
     "/products/{id}/images/{imageId}",
     response_class=StreamingResponse,
-    summary="Stream a protected listing image",
+    summary="Stream a published listing image",
     responses={
         200: {
             "description": "Verified image bytes",
@@ -78,7 +75,7 @@ async def product_detail(
                 )
             },
         },
-        401: {"model": ErrorEnvelope, "description": "Session required"},
+
         404: {
             "model": ErrorEnvelope,
             "description": "Listing or image unavailable",
@@ -90,11 +87,10 @@ async def product_image(
     id: CatalogId,
     image_id: Annotated[CatalogId, Path(alias="imageId")],
     request: Request,
-    _identity: ListingIdentity,
     database: UnitOfWork,
     resources: Annotated[AsyncExitStack, Depends(_media_resources)],
 ) -> StreamingResponse:
-    """Authorize the current product-image pair before opening its object."""
+    """Resolve the current public association before opening private media."""
     reference = await service.get_published_image(database, id, image_id)
     if reference is None:
         raise ApiError(404)
@@ -102,18 +98,18 @@ async def product_image(
     storage: MediaStorage | None = request.app.state.media_storage
     if storage is None:
         raise ApiError(503)
-    storage_key, content_type = reference
     try:
-        reader = await resources.enter_async_context(storage.open(storage_key))
-        header = await verify_image(reader, content_type)
+        chunks = await resources.enter_async_context(
+            open_image_stream(storage, reference)
+        )
     except MediaNotFound:
         raise ApiError(404) from None
     except (MediaUnavailable, OSError):
         raise ApiError(503) from None
 
     return StreamingResponse(
-        stream_image(reader, header),
-        media_type=content_type,
+        chunks,
+        media_type=reference.content_type,
         headers={
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
