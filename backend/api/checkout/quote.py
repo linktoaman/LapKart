@@ -10,7 +10,7 @@ from api.access.service import is_secret, new_secret
 from api.cart.models import cart_item, checkout_quote
 from api.cart.schemas import CartBreakdown
 from api.cart.service import OFFER_POLICY_VERSION, cart_snapshot, lock_cart
-from api.catalog.models import product
+from api.catalog.service import lock_products
 from api.errors import ApiError
 
 
@@ -26,6 +26,13 @@ def _digest(value: str) -> str:
 
 def _review_hash(breakdown: CartBreakdown) -> str:
     return _digest(f"{OFFER_POLICY_VERSION}:{breakdown.model_dump_json()}")
+
+
+def _line_hashes(breakdown: CartBreakdown) -> dict[str, str]:
+    return {
+        line.product_id: _digest(line.model_dump_json())
+        for line in breakdown.lines
+    }
 
 
 async def _review_cart(
@@ -53,34 +60,73 @@ async def issue_quote(
         shopper_id=shopper_id,
         reference_hash=_digest(reference),
         review_hash=_review_hash(breakdown),
+        line_hashes=_line_hashes(breakdown),
     ))
     return ReviewedQuote(**breakdown.model_dump(), quote_reference=reference)
+
+
+def _stale_quote(items: list[dict[str, str]] | None = None) -> ApiError:
+    return ApiError(
+        409, code="stale_quote", message="Review the current cart again.",
+        fields={"quote_reference": "review_required"}, items=items,
+    )
+
+
+def _changed_lines(
+    previous: dict[str, str] | None, current: dict[str, str],
+) -> list[dict[str, str]]:
+    reviewed = previous or {}
+    all_ids = reviewed.keys() | current.keys()
+    changed = {
+        product_id for product_id in all_ids
+        if reviewed.get(product_id) != current.get(product_id)
+    }
+    return [
+        {"product_id": product_id, "issue": "review_required"}
+        for product_id in sorted(changed or all_ids)
+    ]
 
 
 async def validate_quote(
     database: AsyncSession, shopper_id: str, reference: str,
 ) -> CartBreakdown:
     """Reprice a review under cart and product locks in the transaction."""
-    stale = ApiError(409, fields={"quote_reference": "review_required"})
-    if not is_secret(reference):
-        raise stale
     await lock_cart(database, shopper_id)
-    saved_hash = await database.scalar(
-        select(checkout_quote.c.review_hash).where(
+    return await validate_locked_quote(database, shopper_id, reference)
+
+
+async def validate_locked_quote(
+    database: AsyncSession, shopper_id: str, reference: str,
+) -> CartBreakdown:
+    """Reprice while holding the caller's cart lock and lock its products."""
+    if not is_secret(reference):
+        raise _stale_quote()
+    saved = (await database.execute(
+        select(checkout_quote.c.review_hash, checkout_quote.c.line_hashes)
+        .where(
             checkout_quote.c.shopper_id == shopper_id,
             checkout_quote.c.reference_hash == _digest(reference),
         )
+    )).one_or_none()
+    if saved is None:
+        raise _stale_quote()
+    await lock_products(
+        database,
+        select(cart_item.c.product_id).where(
+            cart_item.c.shopper_id == shopper_id,
+        ),
     )
-    if saved_hash is None:
-        raise stale
-    await database.execute(
-        select(product.c.id)
-        .join(cart_item, cart_item.c.product_id == product.c.id)
-        .where(cart_item.c.shopper_id == shopper_id)
-        .order_by(product.c.id)
-        .with_for_update(of=product)
-    )
-    breakdown = await _review_cart(database, shopper_id)
-    if not compare_digest(saved_hash, _review_hash(breakdown)):
-        raise stale
+    breakdown, conflicts = await cart_snapshot(database, shopper_id)
+    if any(item["issue"] != "currency_mismatch" for item in conflicts):
+        raise ApiError(
+            409, code="stock_conflict",
+            message="One or more items are no longer available as requested.",
+            items=conflicts,
+        )
+    if conflicts:
+        raise _stale_quote(conflicts)
+    if not compare_digest(saved.review_hash, _review_hash(breakdown)):
+        raise _stale_quote(
+            _changed_lines(saved.line_hashes, _line_hashes(breakdown))
+        )
     return breakdown

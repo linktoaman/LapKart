@@ -45,15 +45,29 @@ same HTTPS origin as the built frontend in managed environments.
 
 ## Cart and checkout review
 
-Apply `003_cart` (or `alembic upgrade head`) before using the shopper cart
-and quote endpoints. Cart quantities never reserve stock. Unavailable lines
+Apply `alembic upgrade head` to install `003_cart` and `004_orders` before
+using checkout. Cart quantities never reserve stock. Unavailable lines
 stay in the cart but do not count toward the subtotal. Stock conflicts use
 the shared error envelope; `allowed_quantity` and `available_quantity` are
 decimal strings. The cart currency is null when no listed lines remain.
 Quotes use the same breakdown, with zero discounts and no tax or delivery
-fees. A fresh quote replaces the shopper's last review. Order placement must
-validate `quote_reference` with `validate_quote` in the order transaction.
-Built-in closeout purges carts, their lines, and quote records.
+fees. A fresh quote replaces the shopper's last review.
+
+`POST /api/v1/checkout/orders` requires a shopper session, `X-CSRF-Token`, and
+`Idempotency-Key`. Send `quote_reference`, `simulated_outcome` (`success` or
+`decline`), and `fictional_details` (`customer_name`, `street`, `city`, and
+`postal_code`). These fields are preview-only scaffolding pending OQ-007 and
+ARC-OQ-008. Never send real addresses or payment credentials.
+
+A successful placement returns HTTP 201 with `order_id` and status `Placed`.
+Retry an uncertain submission with the original key and unchanged request.
+Failures distinguish `invalid_details`, `stale_quote`, `stock_conflict`,
+`simulated_decline`, and `idempotency_key_conflict`. After a decline, use a
+new key for an intentional retry. After a stale quote, review a new quote.
+
+Catalog writers that touch multiple product rows must use `lock_products`
+to acquire locks in the same ascending order as placement. Built-in closeout
+purges the order snapshots and successful keys along with carts and quotes.
 
 ## Catalog and private media
 
