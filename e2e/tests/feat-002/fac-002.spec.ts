@@ -1,18 +1,20 @@
 import { expect, test } from '@playwright/test';
-import { detailsLink, expectLoadedImage, expectProductDetail, openHome, results, openStorefront, storefrontFixture } from '../../support/storefront';
+import {
+  detailsLink, expectLoadedImage, expectProductDetail, openFreshStorefront, openHome, results,
+  storefrontFixture,
+} from '../../support/storefront';
 
 test('A shopper inspects a laptop and a sold-out accessory', {
   tag: ['@FEAT-002', '@FAC-002'],
 }, async ({ page }) => {
-  let fixture: Awaited<ReturnType<typeof storefrontFixture>>;
+  const fixture = await storefrontFixture('FAC-002');
   const specifications = page.getByRole('region', { name: 'Specifications', exact: true });
   const listings = results(page);
   const specification = (label: string) => specifications.getByText(label, { exact: true })
     .and(specifications.getByRole('term')).locator('..').getByRole('definition');
 
-  await test.step('Given a signed-in shopper can browse Dell laptops and USB Hubs', async () => {
-    fixture = await storefrontFixture('FAC-002');
-    await openStorefront(page);
+  await test.step('Given a shopper opens the storefront from a fresh browser', async () => {
+    await openFreshStorefront(page);
   });
   await test.step('When the shopper selects Dell in the laptop catalog', async () => {
     await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();
