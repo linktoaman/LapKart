@@ -29,7 +29,11 @@ from api.catalog.schemas import (
 )
 from api.compatibility.rules import Check
 from api.errors import ApiError
-from api.media.service import MediaUnavailable, WritableMediaStorage
+from api.media.service import (
+    MediaUnavailable,
+    StoredImage,
+    WritableMediaStorage,
+)
 
 Version = Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
 Stock = Annotated[int, Field(strict=True, ge=0, le=2**31 - 1)]
@@ -281,7 +285,7 @@ def _audit_state(listing: Product) -> dict[str, AuditValue]:
 
 
 async def create_product(
-    database: AsyncSession, actor: str, payload: ProductCreate,
+    database: AsyncSession, payload: ProductCreate,
 ) -> Product:
     """Create a valid listing and its initial audit event in one transaction."""
     data = payload.model_dump(exclude={"id", "specs"})
@@ -298,14 +302,14 @@ async def create_product(
         ) from None
     created = _serialize(result.mappings().one(), [])
     await append_event(
-        database, actor=actor, resource_type="product", resource_id=created.id,
+        database, resource_type="product", resource_id=created.id,
         action="create", before=None, after=_audit_state(created),
     )
     return created
 
 
 async def _save_change(
-    database: AsyncSession, actor: str, previous: Product,
+    database: AsyncSession, previous: Product,
     values: dict[str, Any], action: str,
 ) -> Product:
     result = await database.execute(
@@ -318,7 +322,7 @@ async def _save_change(
     after = _audit_state(changed)
     after["changed_fields"] = sorted(values)
     await append_event(
-        database, actor=actor, resource_type="product", resource_id=changed.id,
+        database, resource_type="product", resource_id=changed.id,
         action=action, before=_audit_state(previous), after=after,
     )
     return changed
@@ -336,7 +340,7 @@ async def _set_images(
 
 
 async def patch_product(
-    database: AsyncSession, actor: str, product_id: str, payload: ProductPatch,
+    database: AsyncSession, product_id: str, payload: ProductPatch,
 ) -> Product:
     """Change only requested fields and never touch saved purchases."""
     row = await _locked_row(database, product_id, payload.expected_version)
@@ -360,23 +364,23 @@ async def patch_product(
                 fields={"image_ids": "not_attached"},
             )
         await _set_images(database, product_id, payload.image_ids)
-    return await _save_change(database, actor, previous, fields, "update")
+    return await _save_change(database, previous, fields, "update")
 
 
 async def unpublish_product(
-    database: AsyncSession, actor: str, product_id: str, expected_version: int,
+    database: AsyncSession, product_id: str, expected_version: int,
 ) -> Product:
     """Remove a listing from shopping without deleting data or media."""
     row = await _locked_row(database, product_id, expected_version)
     refs = await _images_for(database, [product_id])
     previous = _serialize(row, refs.get(product_id, []))
     return await _save_change(
-        database, actor, previous, {"published": False}, "unpublish",
+        database, previous, {"published": False}, "unpublish",
     )
 
 
 async def attach_image(
-    database: AsyncSession, actor: str, product_id: str, expected_version: int,
+    database: AsyncSession, product_id: str, expected_version: int,
     storage: WritableMediaStorage, content: bytes, content_type: str, alt: str,
     replace_image_id: str | None,
 ) -> Product:
@@ -405,13 +409,13 @@ async def attach_image(
     else:
         old_ids[old_ids.index(replace_image_id)] = image_id
     await _set_images(database, product_id, old_ids)
-    return await _save_change(database, actor, previous, {}, "upload_image")
+    return await _save_change(database, previous, {}, "upload_image")
 
 
 async def image_reference(
     database: AsyncSession, product_id: str, image_id: str,
-) -> tuple[str, str]:
-    """Resolve only an attached, private object for the guarded admin route."""
+) -> StoredImage:
+    """Resolve a preview by listing association regardless of publication."""
     found = (await database.execute(
         select(image.c.storage_key, image.c.content_type).where(
             image.c.product_id == product_id, image.c.id == image_id,
@@ -419,4 +423,4 @@ async def image_reference(
     )).one_or_none()
     if found is None:
         raise ApiError(404)
-    return found.storage_key, found.content_type
+    return StoredImage(key=found.storage_key, content_type=found.content_type)

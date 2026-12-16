@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -76,7 +76,7 @@ class MediaStorage(Protocol):
 class StoredImage:
     """Carry server-resolved metadata for a private image object."""
 
-    key: str
+    key: str = field(repr=False)
     content_type: str
 
 
