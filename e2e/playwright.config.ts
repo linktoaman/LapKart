@@ -14,6 +14,7 @@ export default defineConfig({
   use: {
     baseURL: frontendUrl,
     headless: true,
+    locale: 'en-US',
     ignoreHTTPSErrors: true,
     trace: 'on',
     screenshot: 'on',
@@ -35,7 +36,9 @@ export default defineConfig({
         API_DOCS_ENABLED: 'true',
         DATABASE_MODE: 'local',
         DATABASE_URL: `sqlite+aiosqlite:///${databasePath}`,
+        MEDIA_LOCAL_ROOT: resolve(__dirname, '.tmp/storefront-media'),
         ACCESS_PUBLIC_ORIGIN: frontendUrl,
+        PYTHONDONTWRITEBYTECODE: '1',
       },
       url: `${backendUrl}/api/openapi.json`,
       reuseExistingServer: false,
