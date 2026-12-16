@@ -1,6 +1,7 @@
 """Exercise pilot closeout against real SQLite tables and fake controls."""
 
 import json
+from collections.abc import AsyncIterator
 from dataclasses import asdict
 from unittest import IsolatedAsyncioTestCase
 
@@ -14,11 +15,14 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from api.access.closeout import (
+    _ANONYMOUS_TARGETS,
     BackupStatus,
     CloseoutError,
     ExternalStore,
     PurgeTarget,
+    _copy_synthetic_orders,
     _seed_synthetic_access,
+    _seed_synthetic_order,
     _SyntheticControls,
     run_closeout,
 )
@@ -35,7 +39,9 @@ from api.catalog.models import (
     product,
 )
 from api.config import Settings
-from api.db import build_engine
+from api.db import build_engine, unit_of_work
+from api.main import create_app
+from api.orders.models import anonymous_order
 
 _EMAIL = "closeout-fixture@example.test"
 _ORDER = "fictional-order-key"
@@ -267,6 +273,7 @@ class TestCloseout(IsolatedAsyncioTestCase):
         )
         self.assertEqual(controls.checkpoints, [
             ("verify:backups", 503),
+            ("verify:email_provider", 503),
             *((f"purge:{store.value}", 503) for store in ExternalStore),
             ("verify:primary", 503),
             *((f"verify:{store.value}", 503) for store in ExternalStore),
@@ -283,6 +290,105 @@ class TestCloseout(IsolatedAsyncioTestCase):
         self.assertEqual(controls.service_requests, 0)
         async with self.sessions() as database:
             self.assertTrue(await controls.verify_primary(database))
+
+    async def test_saved_tracking_link_fails_after_purge_and_restore(
+        self,
+    ) -> None:
+        """Run e18eb97800aa416c9853515269da6acc, TASK-003, AC-003.
+
+        Reject the same formerly valid link on the primary database and
+        a separate pre-purge snapshot after purging both.
+        """
+        settings = Settings(
+            database_mode="local",
+            database_url=SecretStr("sqlite+aiosqlite:///:memory:"),
+        )
+        restore_engine = build_engine(settings)
+        self.addAsyncCleanup(restore_engine.dispose)
+        restore_sessions = async_sessionmaker(restore_engine)
+        async with restore_engine.begin() as connection:
+            await connection.run_sync(
+                anonymous_order.metadata.create_all,
+                tables=[target.table for target in _ANONYMOUS_TARGETS],
+            )
+        async with self.sessions.begin() as database:
+            tracking_probe = await _seed_synthetic_order(database)
+        async with self.sessions() as source, restore_sessions.begin() as copy:
+            await _copy_synthetic_orders(source, copy)
+
+        application = create_app(settings)
+        self.addCleanup(application.dependency_overrides.clear)
+        probe_sessions = self.sessions
+
+        async def isolated_probe() -> AsyncIterator[AsyncSession]:
+            async with probe_sessions() as database:
+                yield database
+
+        application.dependency_overrides[unit_of_work] = isolated_probe
+        order_id, credential = tracking_probe
+        path = f"/api/v1/orders/{order_id}/tracking"
+        headers = {"X-Tracking-Credential": credential}
+
+        primary = self.controls
+        primary.tracking_probe = tracking_probe
+        restored = _SyntheticControls(tracking_probe=tracking_probe)
+        del restored.stores[ExternalStore.EMAIL_PROVIDER]
+
+        async with AsyncClient(
+            transport=ASGITransport(app=application),
+            base_url="https://closeout.test",
+        ) as client:
+            response = await client.get(path, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["id"], order_id)
+            initial = await run_closeout(
+                self.sessions, primary, evaluation_signed_off=True,
+                feature_targets=_FEATURE_TARGETS,
+                non_participant_tables=_CATALOG_TABLES,
+            )
+            response = await client.get(path, headers=headers)
+            self.assertEqual(response.status_code, 404)
+            self.assertFalse(initial.restored_copy_verified)
+
+            probe_sessions = restore_sessions
+            restored.marker = primary.marker
+            response = await client.get(path, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            evidence = await run_closeout(
+                restore_sessions, restored, evaluation_signed_off=True,
+                restored=True,
+            )
+            response = await client.get(path, headers=headers)
+            self.assertEqual(response.status_code, 404)
+            self.assertTrue(evidence.restored_copy_verified)
+            self.assertTrue(restored.isolated)
+
+        for session_factory in (self.sessions, restore_sessions):
+            async with session_factory() as database:
+                for target in _ANONYMOUS_TARGETS:
+                    self.assertIsNone(await database.scalar(
+                        select(1).select_from(target.table),
+                    ))
+        self.assertNotIn(credential, json.dumps(asdict(evidence)))
+
+    async def test_unconfirmed_pilot_boundary_blocks_purge(self) -> None:
+        class _UnconfirmedPilot(_CommerceControls):
+            async def verify_pilot_boundary(
+                self, _database: AsyncSession,
+            ) -> bool:
+                return False
+
+        controls = _UnconfirmedPilot(self.secret, self.link_secret)
+        with self.assertRaisesRegex(CloseoutError, "pilot boundary"):
+            await run_closeout(
+                self.sessions, controls, evaluation_signed_off=True,
+                feature_targets=_FEATURE_TARGETS,
+                non_participant_tables=_CATALOG_TABLES,
+            )
+        self.assertTrue(controls.isolated)
+        self.assertFalse(controls.marker)
+        async with self.sessions() as database:
+            self.assertIsNotNone(await find_session(database, self.secret))
 
     async def test_unregistered_store_blocks_closeout(self) -> None:
         controls = self.controls

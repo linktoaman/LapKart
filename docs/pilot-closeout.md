@@ -5,16 +5,23 @@ or an HTTP endpoint. ARC-OQ-006/OQ-006 must assign the authorizer, operator,
 independent verifier, backup policy, and retention deadlines before
 invitations. ARC-OQ-008/OQ-001 must identify the evaluation store and approved
 aggregate release rules. Role names below are proposed; record actual owners
-and coverage in the approved operations inventory before use.
+and coverage in the approved operations inventory before use. Record PRD
+OQ-009 as open product sign-off: ARD-DEC-003 keeps tracking links valid until
+cleanup and provides no reissue for lost or shared links.
+
+The isolated pilot environment is the purge boundary. Anonymous orders cannot
+be assigned reliably to named participants, so purge all anonymous commerce
+data in that environment. Never run this workflow on a shared environment or
+try to identify pilot orders from a roster, email address, or tracking link.
 
 ## Inventory and acceptable evidence
 
 | Store | Proposed owner | Deletion and independent evidence |
 | --- | --- | --- |
-| Primary access database | Access owner / DB Ops | Purge invites (including email and normalized lookup), links, outbox, sessions, and federation state. Independently probe roster lookup, stale link redemption and session bootstrap, and verify no matching rows in the committed store. Retain pass/fail only. |
-| Primary commerce database | Commerce owners / DB Ops | Purge cart items and parents, order snapshots/items, submission or idempotency keys, status history and order parents, and wishlist rows/parents if enabled. Probe former ownership and order/staff read paths and inspect dependent tables for residual rows. Retain pass/fail only. |
+| Isolated legacy access database, if present | Access owner / DB Ops | Purge invites (including email and normalized lookup), links, outbox, sessions, and federation state. Independently probe roster lookup, stale link redemption and session bootstrap, and verify no matching rows in the committed store. Retain pass/fail only. |
+| Primary commerce database | Commerce owners / DB Ops | Purge all pilot carts, items, credential hashes and quotes; purge orders, line and delivery snapshots, order-bound tracking verifiers, submission keys and encrypted confirmation replay material, and linked status history. Include legacy cart and order rows only where present. Verify orders are absent from the committed store and staff read paths, and that saved links no longer resolve. Retain pass/fail only. |
 | Restricted audit | Audit custodian | Delete participant- or order-linked audit rows, history, correction text, mirrors, and copies. Verify the audit read path and any separate audit sink no longer return them; keep only the fixed check outcome. |
-| Email delivery provider | Access owner / provider administrator | Remove access recipients, messages, delivery events, queues, and suppression/tracking data in scope. Probe provider lookup and export paths under the approved policy; retain only a non-identifying outcome, not raw provider receipts. |
+| Email delivery provider, if present | Access owner / provider administrator | Remove isolated pilot recipients, messages, delivery events, queues, and suppression/tracking data in scope. Probe provider lookup and export paths under the approved policy; retain only a non-identifying outcome, not raw provider receipts. If there was no provider or no copy remains, independently verify that before skipping deletion. |
 | Logs and traces | Platform observability owner | Inspect app, ingress, workers, hosted telemetry, and archived sinks; delete any participant-linked content. Re-query each sink independently, including delayed ingestion and archives; retain check outcome only. |
 | Exports and copies | Export custodians / Privacy | Remove DB extracts, reports, downloads, review attachments, shared files, and participant-linked media or archived versions if present. Check object versions, trash, receiving systems and replicas; retain pass/fail only. |
 | Evaluation artifacts | Pilot Lead / evaluation custodian | Remove participant-level notes, feedback, recordings, extracts and email/shopper/order linkage (including lookup keys and mapping files). Probe source and export paths independently and confirm only approved aggregates remain. |
@@ -37,8 +44,12 @@ and coverage in the approved operations inventory before use.
    operations lock. No managed provider or host adapter is assumed to exist.
 3. The adapter takes the pilot off ingress and drains API requests, scheduled
    jobs, roster writers, and delivery workers (including in-flight sends).
-   Keep them stopped on success or failure. Maintain a durable pilot-scoped
-   closure marker in the control plane, outside application backups and
+   Keep them stopped on success or failure. `verify_pilot_boundary` must match
+   the connected database and schema to the approved, isolated pilot or
+   quarantined restore inventory before any destructive action. Do not infer
+   that a database is isolated from matching table names or a local connection
+   alone. Maintain a durable pilot-scoped closure marker in the control
+   plane, outside application backups and
    rollback; ingress and restore automation must honor it. Do not interpret
    the marker as evidence of successful deletion. Restrict all pre-purge
    backups before deleting records; stop backup/export jobs that could copy
@@ -56,13 +67,18 @@ and coverage in the approved operations inventory before use.
    arrange deletion or independent absence checks in the matching store
    adapter. Use a DB principal that can see and remove all in-scope rows,
    including rows that application-level policies would hide.
-5. The workflow commits credential revocation, calls the external purge
-   adapters, and deletes dependent primary rows before invites. In a fresh
-   transaction, it checks that pilot-only tables are empty and requires
-   `CloseoutControls.verify_primary` to return `True` before issuing evidence.
+5. The workflow commits legacy credential revocation where applicable, calls
+   the external purge adapters, and deletes dependent primary rows before any
+   invites. In a fresh transaction, it checks that pilot-only tables are empty
+   and requires `CloseoutControls.verify_primary` to return `True` before
+   issuing evidence.
    The verifier must check mixed-table scope independently of deletion
-   filters and probe old credentials and applicable commerce reads, including
-   orders, through isolated interfaces. Do not commit probe changes. Use
+   filters and confirm deleted orders are absent through isolated commerce
+   reads, including staff reads where applicable. Replay previously valid
+   saved tracking links using the original order ID and credential against
+   the isolated tracking read path; require the unavailable response, not a
+   timeout, ingress rejection, or missing credential. Probe old legacy
+   credentials only if applicable. Do not commit probe changes. Use
    restricted, temporary lookup material where necessary, with no request/SQL
    payload logging, and remove it before publishing evidence. Use independent
    retrieval probes for external stores too. Keep registered primary audit
@@ -105,7 +121,18 @@ From `backend/`, with the existing dependencies installed, run:
 python -m api.access.closeout --synthetic
 ```
 
-This uses an in-memory SQLite database and synthetic external stores, does not
-contact a real provider, and prints JSON containing only mode, fixed check
-names, backup disposition, and restore verification status. A successful local
-rehearsal is not managed pilot sign-off.
+This uses in-memory SQLite and synthetic external stores, does not contact a
+real provider, and copies the pre-purge rows to an independent database. It
+checks that the same saved tracking link works before each purge and no longer
+resolves afterward, and verifies that the removed order and its dependent data
+are absent. It prints JSON containing only mode, fixed check names, backup
+disposition, and restore verification status. A successful local rehearsal is
+not managed pilot sign-off.
+
+## Browser-local wishlist
+
+If a pilot build enabled a browser-local wishlist, ask participants to remove
+its saved items using the wishlist controls or clear site data for the pilot
+origin in their browser settings. Repeat on each browser profile and device
+used, and warn that clearing site data also clears other local data for that
+origin. Server closeout does not erase anything from participant devices.
