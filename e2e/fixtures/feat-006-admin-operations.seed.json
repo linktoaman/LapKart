@@ -1,0 +1,322 @@
+{
+  "staff_federation_outcomes": {
+    "admin-operations-staff": {
+      "assertion": {"subject": "test-retailer:operations-admin", "mfa_verified": true},
+      "entitlement": {"version": "test-admin-operations-v1"}
+    }
+  },
+  "invites": {
+    "admin-operations-shopper": {
+      "shopper_id": "admin-operations-shopper",
+      "email": "admin-operations.shopper@example.test",
+      "email_key": "admin-operations.shopper@example.test",
+      "revoked_at": null
+    }
+  },
+  "products": {
+    "cedar-travel-hub": {
+      "id": "cedar-travel-hub",
+      "type": "accessory",
+      "brand": "Cedar",
+      "model": "Travel Hub",
+      "name": "Cedar Travel Hub",
+      "category": "USB Hubs",
+      "description": "A synthetic travel hub that connects by USB-C.",
+      "price_minor": 2500,
+      "currency": "USD",
+      "stock": 2,
+      "specs": {"required_capabilities": ["USB-C"]},
+      "images": [{"id": "cedar-hub-image", "alt": "Blue Cedar Travel Hub", "url": "/api/v1/products/cedar-travel-hub/images/cedar-hub-image"}],
+      "version": 1,
+      "published": true
+    },
+    "cedar-sleeve": {
+      "id": "cedar-sleeve",
+      "type": "accessory",
+      "brand": "Cedar",
+      "model": "Sleeve",
+      "name": "Cedar Sleeve",
+      "category": "Laptop Bags",
+      "description": "A synthetic sleeve for a 14-inch laptop.",
+      "price_minor": 3500,
+      "currency": "USD",
+      "stock": 0,
+      "specs": {"max_screen_inches": 14},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "cedar-studio-laptop": {
+      "id": "cedar-studio-laptop",
+      "type": "laptop",
+      "brand": "Cedar",
+      "model": "Studio Laptop",
+      "name": "Cedar Studio Laptop",
+      "category": "Laptops",
+      "description": "A synthetic 14-inch laptop with USB-C.",
+      "price_minor": 75000,
+      "currency": "USD",
+      "stock": 6,
+      "specs": {"ram_gb": 16, "storage_gb": 512, "screen_inches": 14, "capabilities": ["USB-C"]},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "cedar-draft-hub": {
+      "id": "cedar-draft-hub",
+      "type": "accessory",
+      "brand": "Cedar",
+      "model": "Draft Hub",
+      "name": "Cedar Draft Hub",
+      "category": "USB Hubs",
+      "description": "An unpublished synthetic hub.",
+      "price_minor": 3000,
+      "currency": "USD",
+      "stock": 1,
+      "specs": {"required_capabilities": ["USB-C"]},
+      "images": [{"id": "cedar-draft-image", "alt": "Plum Cedar Draft Hub", "url": "/api/v1/products/cedar-draft-hub/images/cedar-draft-image"}],
+      "version": 1,
+      "published": false
+    }
+  },
+  "private_images": {
+    "cedar-hub-image": {
+      "product_id": "cedar-travel-hub",
+      "id": "cedar-hub-image",
+      "alt": "Blue Cedar Travel Hub",
+      "storage_key": "fixtures/admin-operations/cedar-hub.png",
+      "content_type": "image/png",
+      "position": 0
+    },
+    "cedar-draft-image": {
+      "product_id": "cedar-draft-hub",
+      "id": "cedar-draft-image",
+      "alt": "Plum Cedar Draft Hub",
+      "storage_key": "fixtures/admin-operations/cedar-draft.png",
+      "content_type": "image/png",
+      "position": 0
+    }
+  },
+  "image_assets": {
+    "admin-blue-image": {
+      "filename": "blue-product.png",
+      "content_type": "image/png",
+      "alt": "Blue Cedar Travel Sleeve",
+      "private_image_ids": ["cedar-hub-image"],
+      "bytes_base64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMwTpsJRAwQCgAf7gTJ/qZDUgAAAABJRU5ErkJggg=="
+    },
+    "admin-plum-image": {
+      "filename": "plum-product.png",
+      "content_type": "image/png",
+      "alt": "Plum Cedar Travel Sleeve",
+      "private_image_ids": ["cedar-draft-image"],
+      "bytes_base64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNIMw4FIgYIBQAaWgO559sUpgAAAABJRU5ErkJggg=="
+    }
+  },
+  "upload_policies": {
+    "admin-synthetic-upload-policy": {"formats": ["PNG"], "max_bytes": 4096, "max_pixels": 64}
+  },
+  "compatibility_rules": {
+    "admin-synthetic-hub-rule": {
+      "category": "USB Hubs",
+      "version": "fixture-admin-connection-v1",
+      "checks": ["CAPABILITIES"],
+      "reason": "This laptop supports the hub's required connection."
+    }
+  },
+  "orders": {
+    "ceda6000000040008000000000000001": {
+      "id": "ceda6000000040008000000000000001",
+      "shopper_id": "admin-operations-shopper",
+      "status": "Placed",
+      "placed_at": "2026-06-01T10:00:00Z",
+      "currency": "USD",
+      "subtotal_minor": 8500,
+      "discount_minor": 0,
+      "final_total_minor": 8500,
+      "fictional_details": {"customer_name": "Alex Example", "street": "60 Fictional Way", "city": "Exampleville", "postal_code": "00006"},
+      "lines": [
+        {"product_id": "cedar-travel-hub", "name": "Cedar Travel Hub", "quantity": 2, "unit_price_minor": 2500},
+        {"product_id": "cedar-sleeve", "name": "Cedar Sleeve", "quantity": 1, "unit_price_minor": 3500}
+      ],
+      "status_version": 1,
+      "correction_history": []
+    },
+    "ceda6000000040008000000000000002": {
+      "id": "ceda6000000040008000000000000002",
+      "shopper_id": "admin-operations-shopper",
+      "status": "Packed",
+      "placed_at": "2026-06-01T11:00:00Z",
+      "currency": "USD",
+      "subtotal_minor": 3500,
+      "discount_minor": 0,
+      "final_total_minor": 3500,
+      "fictional_details": {"customer_name": "Alex Example", "street": "60 Fictional Way", "city": "Exampleville", "postal_code": "00006"},
+      "lines": [{"product_id": "cedar-sleeve", "name": "Cedar Sleeve", "quantity": 1, "unit_price_minor": 3500}],
+      "status_version": 2,
+      "correction_history": []
+    },
+    "ceda6000000040008000000000000003": {
+      "id": "ceda6000000040008000000000000003",
+      "shopper_id": "admin-operations-shopper",
+      "status": "Shipped",
+      "placed_at": "2026-06-01T12:00:00Z",
+      "currency": "USD",
+      "subtotal_minor": 78500,
+      "discount_minor": 0,
+      "final_total_minor": 78500,
+      "fictional_details": {"customer_name": "Alex Example", "street": "60 Fictional Way", "city": "Exampleville", "postal_code": "00006"},
+      "lines": [
+        {"product_id": "cedar-sleeve", "name": "Cedar Sleeve", "quantity": 1, "unit_price_minor": 3500},
+        {"product_id": "cedar-studio-laptop", "name": "Cedar Studio Laptop", "quantity": 1, "unit_price_minor": 75000}
+      ],
+      "status_version": 3,
+      "correction_history": [
+        {
+          "id": "ceda6000000040008000000000000101",
+          "actor": "test-retailer:operations-admin",
+          "occurred_at": "2026-06-01T13:05:00Z",
+          "old_status": "Packed",
+          "new_status": "Shipped",
+          "reason": "Reconciled a missed status update"
+        }
+      ]
+    },
+    "ceda6000000040008000000000000004": {
+      "id": "ceda6000000040008000000000000004",
+      "shopper_id": "admin-operations-shopper",
+      "status": "Delivered",
+      "placed_at": "2026-06-01T13:00:00Z",
+      "currency": "USD",
+      "subtotal_minor": 2500,
+      "discount_minor": 0,
+      "final_total_minor": 2500,
+      "fictional_details": {"customer_name": "Alex Example", "street": "60 Fictional Way", "city": "Exampleville", "postal_code": "00006"},
+      "lines": [{"product_id": "cedar-travel-hub", "name": "Cedar Travel Hub", "quantity": 1, "unit_price_minor": 2500}],
+      "status_version": 4,
+      "correction_history": []
+    }
+  },
+  "status_advances": {
+    "admin-packed-order-advance": {
+      "order_id": "ceda6000000040008000000000000002",
+      "id": "ceda6000000040008000000000000201",
+      "actor": "test-retailer:operations-admin",
+      "occurred_at": "2026-06-01T11:15:00Z",
+      "old_status": "Placed",
+      "new_status": "Packed"
+    },
+    "admin-shipped-order-advance": {
+      "order_id": "ceda6000000040008000000000000003",
+      "id": "ceda6000000040008000000000000301",
+      "actor": "test-retailer:operations-admin",
+      "occurred_at": "2026-06-01T12:15:00Z",
+      "old_status": "Placed",
+      "new_status": "Packed"
+    },
+    "admin-delivered-order-packing": {
+      "order_id": "ceda6000000040008000000000000004",
+      "id": "ceda6000000040008000000000000401",
+      "actor": "test-retailer:operations-admin",
+      "occurred_at": "2026-06-01T13:15:00Z",
+      "old_status": "Placed",
+      "new_status": "Packed"
+    },
+    "admin-delivered-order-shipping": {
+      "order_id": "ceda6000000040008000000000000004",
+      "id": "ceda6000000040008000000000000402",
+      "actor": "test-retailer:operations-admin",
+      "occurred_at": "2026-06-01T13:30:00Z",
+      "old_status": "Packed",
+      "new_status": "Shipped"
+    },
+    "admin-delivered-order-delivery": {
+      "order_id": "ceda6000000040008000000000000004",
+      "id": "ceda6000000040008000000000000403",
+      "actor": "test-retailer:operations-admin",
+      "occurred_at": "2026-06-01T14:00:00Z",
+      "old_status": "Shipped",
+      "new_status": "Delivered"
+    }
+  },
+  "correction_cases": {
+    "admin-correction-missing-reason": {
+      "order_id": "ceda6000000040008000000000000002",
+      "patch": {"expected_status": "Packed", "expected_status_version": 2, "target_status": "Placed", "mode": "correction"}
+    },
+    "admin-correction-premature-packing": {
+      "order_id": "ceda6000000040008000000000000002",
+      "patch": {"expected_status": "Packed", "expected_status_version": 2, "target_status": "Placed", "mode": "correction", "reason": "Reversed a premature update"}
+    }
+  },
+  "payment_simulations": {
+    "admin-success-hubs-and-sleeve": {"simulated_outcome": "success", "order_id": "ceda6000000040008000000000000001"},
+    "admin-success-sleeve": {"simulated_outcome": "success", "order_id": "ceda6000000040008000000000000002"},
+    "admin-success-studio-and-sleeve": {"simulated_outcome": "success", "order_id": "ceda6000000040008000000000000003"},
+    "admin-success-hub": {"simulated_outcome": "success", "order_id": "ceda6000000040008000000000000004"},
+    "admin-declined-studio": {
+      "simulated_outcome": "decline",
+      "order_id": null,
+      "shopper_id": "admin-operations-shopper",
+      "currency": "USD",
+      "quoted_total_minor": 300000,
+      "lines": [{"product_id": "cedar-studio-laptop", "name": "Cedar Studio Laptop", "quantity": 4, "unit_price_minor": 75000}]
+    }
+  },
+  "analytics_policies": {
+    "admin-synthetic-analytics-policy": {
+      "approval_gates": ["OQ-004", "OQ-008", "ARC-OQ-007"],
+      "synthetic": true,
+      "approved_for_fixture_only": true,
+      "enabled_by_default": false,
+      "ranking": {"metric": "units_sold", "direction": "descending", "tie_breaker": "product_name_ascending"},
+      "low_stock": {"maximum_stock_inclusive": 2, "published_only": true}
+    }
+  },
+  "analytics_datasets": {
+    "admin-simulated-sales": {
+      "requires_explicit_enablement": true,
+      "policy_id": "admin-synthetic-analytics-policy",
+      "payment_simulation_ids": [
+        "admin-success-hubs-and-sleeve", "admin-success-sleeve", "admin-success-studio-and-sleeve",
+        "admin-success-hub", "admin-declined-studio"
+      ],
+      "inventory_product_ids": ["cedar-travel-hub", "cedar-sleeve", "cedar-studio-laptop", "cedar-draft-hub"],
+      "expected": {
+        "label": "Simulated",
+        "currency": "USD",
+        "order_count": 4,
+        "revenue_minor": 93000,
+        "ranked_product_ids": ["cedar-sleeve", "cedar-travel-hub", "cedar-studio-laptop"],
+        "low_stock_product_ids": ["cedar-sleeve", "cedar-travel-hub"]
+      }
+    }
+  },
+  "scenarios": {
+    "FAC-001": [
+      "admin-operations-staff", "admin-operations-shopper", "admin-synthetic-upload-policy",
+      "admin-blue-image", "admin-plum-image"
+    ],
+    "FAC-002": [
+      "admin-operations-staff", "admin-operations-shopper", "cedar-travel-hub", "cedar-hub-image",
+      "admin-blue-image", "cedar-studio-laptop", "cedar-sleeve", "admin-synthetic-hub-rule",
+      "ceda6000000040008000000000000001"
+    ],
+    "FAC-003": ["admin-operations-staff", "admin-operations-shopper", "ceda6000000040008000000000000001"],
+    "FAC-004": [
+      "admin-operations-staff", "admin-operations-shopper", "ceda6000000040008000000000000002",
+      "ceda6000000040008000000000000003", "admin-packed-order-advance", "admin-shipped-order-advance",
+      "admin-correction-missing-reason", "admin-correction-premature-packing"
+    ],
+    "FAC-005": [
+      "admin-operations-staff", "admin-operations-shopper", "admin-synthetic-analytics-policy", "admin-simulated-sales",
+      "admin-success-hubs-and-sleeve", "admin-success-sleeve", "admin-success-studio-and-sleeve",
+      "admin-success-hub", "admin-declined-studio", "ceda6000000040008000000000000001",
+      "ceda6000000040008000000000000002", "ceda6000000040008000000000000003", "ceda6000000040008000000000000004",
+      "cedar-travel-hub", "cedar-sleeve", "cedar-studio-laptop", "cedar-draft-hub",
+      "cedar-hub-image", "cedar-draft-image", "admin-blue-image", "admin-plum-image",
+      "admin-packed-order-advance", "admin-shipped-order-advance", "admin-delivered-order-packing",
+      "admin-delivered-order-shipping", "admin-delivered-order-delivery"
+    ]
+  }
+}
