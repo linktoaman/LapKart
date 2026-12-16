@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
-  activeCriterion, expectLaptopResults, laptopSearch, openFreshStorefront, results, searchLaptops,
+  activeCriterion, expectLaptopResults, laptopSearch, openStorefront, results, searchLaptops,
   storefrontFixture,
 } from '../../support/storefront';
 
@@ -12,8 +12,8 @@ test('Clearing either conflicting criterion restores results in the laptop catal
   const listings = results(page);
   const noMatches = listings.getByRole('heading', { name: 'No matching products', exact: true });
 
-  await test.step('Given a shopper starts browsing laptops from a fresh browser', async () => {
-    await openFreshStorefront(page);
+  await test.step('Given the shopper is browsing a public laptop catalog that contains Dell and ASUS laptops', async () => {
+    await openStorefront(page);
     await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();
   });
   await test.step('When the shopper searches for Dell and selects ASUS as the brand', async () => {

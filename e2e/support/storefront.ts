@@ -48,9 +48,8 @@ export async function openStorefront(page: Page) {
   await expect(page.getByRole('heading', { name: 'Welcome to LapKart', level: 1 })).toBeVisible();
 }
 
-export async function openFreshStorefront(page: Page) {
+export async function expectFreshVisitor(page: Page) {
   expect(await page.context().storageState()).toEqual({ cookies: [], origins: [] });
-  await openStorefront(page);
 }
 
 export function openHome(page: Page) {
@@ -69,6 +68,17 @@ export function detailsLink(scope: Page | Locator, product: Product) {
 export async function expectProductDetail(page: Page, product: Product) {
   await expect(page).toHaveURL(`/products/${product.id}`);
   await expect(page.getByRole('heading', { name: product.name, level: 1, exact: true })).toBeVisible();
+  await expect(productSpecifications(page)).toBeVisible();
+}
+
+export function productSpecifications(page: Page) {
+  return page.getByRole('region', { name: 'Specifications', exact: true });
+}
+
+export function specificationValue(page: Page, label: string) {
+  const specifications = productSpecifications(page);
+  return specifications.getByText(label, { exact: true })
+    .and(specifications.getByRole('term')).locator('..').getByRole('definition');
 }
 
 export async function expectLoadedImage(page: Page, alt: string) {
