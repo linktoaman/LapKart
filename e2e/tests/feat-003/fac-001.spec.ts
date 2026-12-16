@@ -1,8 +1,8 @@
 import { expect } from '@playwright/test';
 import {
-  compareButton, comparisonTable, expectAlignedRows, expectColumns, expectRowValues, shortlist, test,
+  compareButton, comparisonTable, expectAlignedRows, expectColumns, expectRowValues,
+  openAnonymousComparisonStorefront, shortlist, test,
 } from '../../support/comparison';
-import { openStorefront } from '../../support/storefront';
 
 test('Two and then three laptops show specifications side by side', {
   tag: ['@FEAT-003', '@FAC-001'],
@@ -12,9 +12,8 @@ test('Two and then three laptops show specifications side by side', {
   const lenovo = comparison.product('lenovo-vale-13');
   const table = comparisonTable(page);
 
-  await test.step('Given a signed-in shopper has an empty comparison shortlist', async () => {
-    await openStorefront(page);
-    await expect(shortlist(page, 0)).toBeVisible();
+  await test.step('Given a visitor opens Home with an empty comparison shortlist', async () => {
+    await openAnonymousComparisonStorefront(page);
   });
   await test.step('And the laptop catalog includes Dell Alder 14, HP Cove 15, and Lenovo Vale 13 with no published storage capacity for Lenovo Vale 13', async () => {
     await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();
