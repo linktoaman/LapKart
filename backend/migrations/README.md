@@ -149,6 +149,42 @@ Do not provision invites, run a delivery worker or wire access providers for
 preview, staging or the public pilot. Do not import old identities or commerce
 records into the public pilot.
 
+## Anonymous commerce
+
+Revision `006_anonymous_commerce` adds empty `anonymous_*` commerce tables.
+SQLAlchemy preview metadata uses the same tables. Use a fresh database for
+the public pilot and seed only separately approved catalog and opening stock;
+do not seed from a historical database, restore, or account export. On a
+historical database the revision leaves account rows and their foreign keys
+untouched. Keep that database access-restricted for approved closeout and
+never connect it to the public deployment. Downgrading drops only anonymous
+commerce data; it does not convert records into account data.
+
+The cart uses the host-only, Secure, HttpOnly `__Host-lapkart-cart` cookie.
+The database stores only its verifier. Without a valid credential, cart
+reads and changes return `409 cart_bootstrap_required` without setting a
+cookie. Storefront clients acquire a same-origin Web Lock, recheck the cart,
+and call `POST /api/v1/cart/bootstrap` only if it is still needed. Keep the
+lock until the response has set the cookie. Send mutations from the
+storefront origin, including in previews; use HTTPS for browser verification.
+A reverse
+proxy must preserve the public host and supply the scheme through trusted
+proxy configuration. `LAPKART_CART_COOKIE_MAX_AGE_SECONDS` and
+`LAPKART_CART_INACTIVITY_SECONDS` provisionally default to seven days for
+development. Configure both before public pilot validation under ARC-OQ-010,
+including the expected uncertain-submission retry window and traffic limits.
+Expiration invalidates cart access, not order tracking; it does not purge
+rows. Approved closeout inventories the entire anonymous schema when present
+and deletes its dependent rows before orders and carts. Archive schemas that
+predate anonymous commerce can still be closed out without those tables.
+
+The placement handoff is `anonymous_order` and `anonymous_order_submission`.
+Persist a verifier bound to the order, never the raw tracking secret. Store
+only authenticated ciphertext (including any key identifier and nonce the
+writer needs) in `confirmation_ciphertext`, using a separate managed secret
+and binding the ciphertext to the exact cart, key, request, and order. The
+new storage does not activate the retired account placement or history APIs.
+
 The migrated access-retirement check uses SQLite by default. To include real
 PostgreSQL, set `ACCESS_TEST_POSTGRES_URL` to a disposable database with
 permission to create and drop schemas. The test owns its temporary schema.

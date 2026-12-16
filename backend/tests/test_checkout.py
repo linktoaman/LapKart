@@ -15,9 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api.access.guards import Identity
 from api.access.service import provision_invite
-from api.cart.service import read_cart, set_quantity
+from api.cart.service import legacy_cart_snapshot, set_legacy_quantity
 from api.catalog.models import product
-from api.checkout.quote import issue_quote
+from api.checkout.quote import issue_legacy_quote
 from api.checkout.schemas import PlacementRequest, PlacementResult
 from api.checkout.service import place_order
 from api.config import Settings
@@ -63,8 +63,8 @@ def sessions(app: FastAPI) -> async_sessionmaker[AsyncSession]:
 async def _prepare(sessions, address, quantity=1):
     async with sessions.begin() as database:
         owner = await provision_invite(database, address)
-        await set_quantity(database, owner, "mouse", quantity)
-        reviewed = await issue_quote(database, owner)
+        await set_legacy_quantity(database, owner, "mouse", quantity)
+        reviewed = await issue_legacy_quote(database, owner)
     return owner, PlacementRequest(
         quote_reference=reviewed.quote_reference,
         fictional_details=_DETAILS,
@@ -75,6 +75,11 @@ async def _prepare(sessions, address, quantity=1):
 async def _submit(sessions, owner, payload, key="test-key") -> PlacementResult:
     async with sessions.begin() as database:
         return await place_order(database, owner, key, payload)
+
+
+async def read_cart(database, owner):
+    breakdown, _ = await legacy_cart_snapshot(database, owner)
+    return breakdown
 
 
 async def _order_counts(database: AsyncSession) -> list[int]:
@@ -95,7 +100,7 @@ async def test_committed_key_is_replayed_without_duplicate_writes(sessions):
     check.assertEqual(second, first)
     async with sessions.begin() as database:
         check.assertEqual((await read_cart(database, owner)).lines, [])
-        await set_quantity(database, owner, "mouse", 1)
+        await set_legacy_quantity(database, owner, "mouse", 1)
         await database.execute(update(product).values(
             name="Updated Mouse", price_minor=3000,
         ))
@@ -156,7 +161,7 @@ async def test_rejection_and_rollback_leave_no_partial_order(sessions):
 
     async with sessions.begin() as database:
         before = await read_cart(database, owner)
-        reviewed = await issue_quote(database, owner)
+        reviewed = await issue_legacy_quote(database, owner)
     refreshed = payload.model_copy(update={
         "quote_reference": reviewed.quote_reference,
     })

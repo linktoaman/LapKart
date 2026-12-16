@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.cart.models import cart, cart_item, checkout_quote
 from api.cart.service import lock_cart
 from api.catalog.models import product
-from api.checkout.quote import validate_locked_quote
+from api.checkout.quote import validate_locked_legacy_quote
 from api.checkout.schemas import PlacementRequest, PlacementResult
 from api.errors import ApiError
 from api.orders.models import order_line, order_submission, shopper_order
@@ -46,7 +46,7 @@ async def place_order(
             )
         return PlacementResult(order_id=receipt.order_id)
 
-    reviewed = await validate_locked_quote(
+    reviewed = await validate_locked_legacy_quote(
         database, shopper_id, request.quote_reference,
     )
     if request.simulated_outcome == "decline":

@@ -25,6 +25,8 @@ from api.access.closeout import (
 from api.access.models import invite, link_delivery_job, metadata, shopper_link
 from api.access.service import find_session
 from api.admin.audit import admin_audit, append_event
+from api.cart.credential import create_cart
+from api.cart.models import anonymous_cart
 from api.catalog.models import (
     image,
     offer,
@@ -162,6 +164,7 @@ class TestCloseout(IsolatedAsyncioTestCase):
         controls = self.controls
         controls.stores[ExternalStore.EVALUATION] = self.shopper_id
         async with self.sessions.begin() as database:
+            await create_cart(database)
             await append_event(
                 database, actor="staff", resource_type="order",
                 resource_id=_ORDER, action="correction",
@@ -190,7 +193,7 @@ class TestCloseout(IsolatedAsyncioTestCase):
             )
             for table in (
                 invite, shopper_link, link_delivery_job, _ORDER_TABLE,
-                _SNAPSHOT_TABLE,
+                _SNAPSHOT_TABLE, anonymous_cart,
             ):
                 remaining = await database.scalar(select(1).select_from(table))
                 self.assertIsNone(remaining)

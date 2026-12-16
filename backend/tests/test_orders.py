@@ -15,7 +15,9 @@ from sqlalchemy import insert, update
 
 from api.access.guards import Identity
 from api.access.service import provision_invite
+from api.cart.service import set_legacy_quantity
 from api.catalog.models import product
+from api.checkout.quote import issue_legacy_quote
 from api.config import Settings
 from api.db import Base
 from api.main import create_app
@@ -55,17 +57,17 @@ async def _shopper(app: FastAPI, email: str) -> Identity:
     return Identity(role="shopper", shopper_id=shopper_id)
 
 
-async def _place(client: AsyncClient, key: str, quantity: int = 1) -> str:
-    cart = await client.put(
-        "/api/v1/cart/items/mouse", json={"quantity": quantity},
-    )
-    cart.raise_for_status()
-    quote = await client.post("/api/v1/checkout/quote", json={})
-    quote.raise_for_status()
+async def _place(
+    app: FastAPI, client: AsyncClient, actor: Identity, key: str,
+    quantity: int = 1,
+) -> str:
+    async with app.state.session_factory.begin() as database:
+        await set_legacy_quantity(database, actor.shopper_id, "mouse", quantity)
+        quote = await issue_legacy_quote(database, actor.shopper_id)
     placement = await client.post(
         "/api/v1/checkout/orders", headers={"Idempotency-Key": key},
         json={
-            "quote_reference": quote.json()["quote_reference"],
+            "quote_reference": quote.quote_reference,
             "fictional_details": _DETAILS,
             "simulated_outcome": "success",
         },
@@ -80,7 +82,7 @@ async def test_snapshot_and_status_change_independently(app: FastAPI) -> None:
     check = TestCase()
     owner = await _shopper(app, "owner@example.test")
     async with fixture_client(app, owner) as checkout:
-        order_id = await _place(checkout, "first-checkout", quantity=2)
+        order_id = await _place(app, checkout, owner, "first-checkout", 2)
         detail_path = f"{_ORDERS}/{order_id}"
         async with app.state.session_factory.begin() as database:
             await database.execute(
@@ -109,7 +111,7 @@ async def test_snapshot_and_status_change_independently(app: FastAPI) -> None:
                 update(product).where(product.c.id == "mouse")
                 .values(name="Repriced Mouse", price_minor=7100)
             )
-        newer_id = await _place(checkout, "second-checkout")
+        newer_id = await _place(app, checkout, owner, "second-checkout")
         check.assertEqual((await checkout.get(detail_path)).json(), expected)
 
         async with app.state.session_factory.begin() as database:
@@ -159,9 +161,9 @@ async def test_other_shopper_cannot_distinguish_missing_order(
     owner = await _shopper(app, "receipt-owner@example.test")
     visitor = await _shopper(app, "visitor@example.test")
     async with fixture_client(app, owner) as checkout:
-        owned_id = await _place(checkout, "owner-checkout")
+        owned_id = await _place(app, checkout, owner, "owner-checkout")
     async with fixture_client(app, visitor) as shopper:
-        visitor_id = await _place(shopper, "visitor-checkout")
+        visitor_id = await _place(app, shopper, visitor, "visitor-checkout")
         history = (await shopper.get(_ORDERS)).raise_for_status().json()
         check.assertEqual([order["id"] for order in history], [visitor_id])
         hidden = await shopper.get(f"{_ORDERS}/{owned_id}")
