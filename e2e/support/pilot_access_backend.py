@@ -24,8 +24,10 @@ from api.access.providers import (
     VerifiedAssertion,
 )
 from api.access.service import new_secret
+from api.compatibility.rules import get_approved_rules
 from api.config import Settings
 from api.main import create_app
+from comparison_seed import approved_comparison_rules
 from storefront_seed import seed_storefront
 
 
@@ -85,6 +87,7 @@ access_settings = AccessSettings(delivery_key=SecretStr(Fernet.generate_key().de
 mailbox = Mailbox()
 retailer = Retailer(staff_outcome)
 app = create_app(settings, access_settings=access_settings, access_providers=AccessProviders(mailbox, retailer))
+app.dependency_overrides[get_approved_rules] = approved_comparison_rules
 app_lifespan = app.router.lifespan_context
 
 
