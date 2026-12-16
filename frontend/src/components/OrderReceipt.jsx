@@ -3,7 +3,10 @@ import { detailFields } from '../state/cart.js';
 import OrderSummary from './OrderSummary.jsx';
 
 export default function OrderReceipt({ order }) {
-  const { currency, lines, fictional_details: delivery, final_total_minor: total } = order;
+  const {
+    currency, lines, fictional_details: delivery, final_total_minor: total,
+    subtotal_minor: subtotal, discount_minor: discount,
+  } = order;
   return (
     <div className="commerce-stack order-receipt">
       <section className="card commerce-stack" aria-label="Purchased items">
@@ -18,7 +21,9 @@ export default function OrderReceipt({ order }) {
           ))}
         </ul>
       </section>
-      <OrderSummary breakdown={{ ...order, total_minor: total }} />
+      <OrderSummary breakdown={{
+        currency, subtotal_minor: subtotal, discount_minor: discount, total_minor: total,
+      }} />
       <section className="card commerce-stack" aria-label="Fictional delivery address">
         <h2>Fictional delivery address</h2>
         <dl className="commerce-details">

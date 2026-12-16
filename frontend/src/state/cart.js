@@ -188,9 +188,15 @@ export function useCartState() {
     });
   }
 
+  function dismissConfirmation(id) {
+    setCheckout((previous) => (previous.confirmation?.order_id === id
+      ? { ...previous, confirmation: null }
+      : previous));
+  }
+
   return {
     cart, cartError, pending, changeItem, updateDetails, requestReview, selectOutcome,
     checkout: { ...checkout, orderId: checkout.confirmation?.order_id },
-    submitOrder, refreshCart: () => perform('refresh', refresh),
+    submitOrder, dismissConfirmation, refreshCart: () => perform('refresh', refresh),
   };
 }
