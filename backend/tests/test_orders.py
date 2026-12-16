@@ -8,16 +8,13 @@ from unittest import TestCase
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from httpx import AsyncClient
-from identity_fixture import fixture_client
+from identity_fixture import fixture_client, seed_historical_order
 from pydantic import SecretStr
 from sqlalchemy import insert, update
 
 from api.access.guards import Identity
 from api.access.service import provision_invite
-from api.cart.service import set_legacy_quantity
 from api.catalog.models import product
-from api.checkout.quote import issue_legacy_quote
 from api.config import Settings
 from api.db import Base
 from api.main import create_app
@@ -34,7 +31,7 @@ _DETAILS = {
 
 @pytest_asyncio.fixture
 async def app(tmp_path: Path) -> AsyncIterator[FastAPI]:
-    """Provide an isolated catalog and real checkout/read transactions."""
+    """Provide an isolated catalog and real receipt reads."""
     path = tmp_path / "history.db"
     application = create_app(Settings(
         database_mode="local",
@@ -57,23 +54,13 @@ async def _shopper(app: FastAPI, email: str) -> Identity:
     return Identity(role="shopper", shopper_id=shopper_id)
 
 
-async def _place(
-    app: FastAPI, client: AsyncClient, actor: Identity, key: str,
-    quantity: int = 1,
+async def _seed_order(
+    app: FastAPI, actor: Identity, quantity: int = 1,
 ) -> str:
     async with app.state.session_factory.begin() as database:
-        await set_legacy_quantity(database, actor.shopper_id, "mouse", quantity)
-        quote = await issue_legacy_quote(database, actor.shopper_id)
-    placement = await client.post(
-        "/api/v1/checkout/orders", headers={"Idempotency-Key": key},
-        json={
-            "quote_reference": quote.quote_reference,
-            "fictional_details": _DETAILS,
-            "simulated_outcome": "success",
-        },
-    )
-    TestCase().assertEqual(placement.status_code, 201, placement.text)
-    return placement.json()["order_id"]
+        return await seed_historical_order(
+            database, actor.shopper_id, "mouse", quantity, _DETAILS,
+        )
 
 
 @pytest.mark.asyncio
@@ -82,7 +69,7 @@ async def test_snapshot_and_status_change_independently(app: FastAPI) -> None:
     check = TestCase()
     owner = await _shopper(app, "owner@example.test")
     async with fixture_client(app, owner) as checkout:
-        order_id = await _place(app, checkout, owner, "first-checkout", 2)
+        order_id = await _seed_order(app, owner, 2)
         detail_path = f"{_ORDERS}/{order_id}"
         async with app.state.session_factory.begin() as database:
             await database.execute(
@@ -111,7 +98,7 @@ async def test_snapshot_and_status_change_independently(app: FastAPI) -> None:
                 update(product).where(product.c.id == "mouse")
                 .values(name="Repriced Mouse", price_minor=7100)
             )
-        newer_id = await _place(app, checkout, owner, "second-checkout")
+        newer_id = await _seed_order(app, owner)
         check.assertEqual((await checkout.get(detail_path)).json(), expected)
 
         async with app.state.session_factory.begin() as database:
@@ -160,10 +147,9 @@ async def test_other_shopper_cannot_distinguish_missing_order(
     check = TestCase()
     owner = await _shopper(app, "receipt-owner@example.test")
     visitor = await _shopper(app, "visitor@example.test")
-    async with fixture_client(app, owner) as checkout:
-        owned_id = await _place(app, checkout, owner, "owner-checkout")
+    owned_id = await _seed_order(app, owner)
+    visitor_id = await _seed_order(app, visitor)
     async with fixture_client(app, visitor) as shopper:
-        visitor_id = await _place(app, shopper, visitor, "visitor-checkout")
         history = (await shopper.get(_ORDERS)).raise_for_status().json()
         check.assertEqual([order["id"] for order in history], [visitor_id])
         hidden = await shopper.get(f"{_ORDERS}/{owned_id}")

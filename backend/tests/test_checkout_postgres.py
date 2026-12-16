@@ -10,13 +10,16 @@ import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from hashlib import sha256
 from unittest import TestCase
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
 from alembic import command
 from alembic.config import Config
+from cryptography.fernet import Fernet
 from fastapi import Request
 from httpx import ASGITransport, AsyncClient, ReadError, Response
 from pydantic import SecretStr
@@ -25,23 +28,22 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from api.access.guards import SESSION_COOKIE, Identity
-from api.access.service import (
-    create_session,
-    csrf_token,
-    provision_invite,
-)
 from api.admin.audit import require_actor
-from api.cart.models import cart, cart_item
+from api.cart.credential import CART_COOKIE
+from api.cart.models import anonymous_cart as cart
+from api.cart.models import anonymous_cart_item as cart_item
 from api.catalog.models import product
 from api.config import BACKEND_ROOT, Settings
 from api.db import build_engine, unit_of_work
 from api.main import create_app
-from api.orders.models import order_line, order_submission, shopper_order
+from api.orders.models import anonymous_order as orders
+from api.orders.models import anonymous_order_line as order_line
+from api.orders.models import anonymous_order_submission as order_submission
 
 _CHECK = TestCase()
 _CHECKOUT = "/api/v1/checkout"
 _ITEMS = "/api/v1/cart/items"
+_ORIGIN = "https://testserver"
 _DETAILS = {
     "customer_name": "Fictional Traverse",
     "street": "72 Imaginary Parade",
@@ -59,7 +61,7 @@ class _State:
 
 
 @dataclass(frozen=True)
-class _Shopper:
+class _BrowserCart:
     owner: str
     client: AsyncClient
     quote: dict
@@ -87,19 +89,18 @@ class _Checkout:
     clients: AsyncExitStack
     application_name: str
 
-    async def prepare(self, name: str, **quantities: int) -> _Shopper:
-        """Create a distinct shopper and review their cart through HTTP."""
-        async with self.sessions.begin() as database:
-            owner = await provision_invite(database, f"{name}@example.test")
-            secret = await create_session(
-                database, Identity(role="shopper", shopper_id=owner),
-                old_secret=None, ttl=600,
-            )
+    async def prepare(self, **quantities: int) -> _BrowserCart:
+        """Bootstrap a distinct browser cart and review it through HTTP."""
         client = await self.clients.enter_async_context(AsyncClient(
-            transport=self.transport, base_url="https://testserver",
-            cookies={SESSION_COOKIE: secret},
-            headers={"X-CSRF-Token": csrf_token(secret)},
+            transport=self.transport, base_url=_ORIGIN,
+            headers={"Origin": _ORIGIN},
         ))
+        (await client.post("/api/v1/cart/bootstrap")).raise_for_status()
+        secret_hash = sha256(client.cookies[CART_COOKIE].encode()).hexdigest()
+        async with self.sessions() as database:
+            owner = (await database.execute(select(cart.c.id).where(
+                cart.c.credential_hash == secret_hash,
+            ))).scalar_one()
         for product_id, quantity in quantities.items():
             response = await client.put(
                 f"{_ITEMS}/{product_id}", json={"quantity": quantity},
@@ -107,15 +108,14 @@ class _Checkout:
             response.raise_for_status()
         quote = await client.post(f"{_CHECKOUT}/quote", json={})
         quote.raise_for_status()
-        return _Shopper(owner, client, quote.json())
+        return _BrowserCart(owner, client, quote.json())
 
     async def snapshot(self) -> _State:
         """Read committed order, stock and cart rows outside the request."""
-        orders, lines, receipts = (shopper_order, order_line, order_submission)
         async with self.sessions() as database:
             counts = [
                 await database.scalar(select(func.count()).select_from(table))
-                for table in (orders, lines, receipts)
+                for table in (orders, order_line, order_submission)
             ]
             stock = dict((await database.execute(
                 select(product.c.id, product.c.stock)
@@ -123,7 +123,7 @@ class _Checkout:
             headers = {
                 owner: (revision, currency)
                 for owner, revision, currency in (await database.execute(
-                    select(cart.c.shopper_id, cart.c.revision, cart.c.currency)
+                    select(cart.c.id, cart.c.revision, cart.c.currency)
                 )).tuples()
             }
             items: dict[str, dict[str, int]] = {owner: {} for owner in headers}
@@ -169,12 +169,15 @@ def _upgrade(connection: Connection) -> None:
 
 
 @pytest_asyncio.fixture
-async def checkout() -> AsyncIterator[_Checkout]:
+async def checkout(monkeypatch) -> AsyncIterator[_Checkout]:
     """Provide a private migrated schema and independent HTTP transactions."""
     raw_url = (os.getenv("CHECKOUT_TEST_POSTGRES_URL") or "").strip()
     raw_url = raw_url or (os.getenv("ACCESS_TEST_POSTGRES_URL") or "").strip()
     if not raw_url:
         pytest.skip("Set CHECKOUT_TEST_POSTGRES_URL to exercise PostgreSQL.")
+    monkeypatch.setenv(
+        "LAPKART_CHECKOUT_REPLAY_KEY", Fernet.generate_key().decode(),
+    )
     runtime = Settings(
         database_mode="managed", database_url=SecretStr(raw_url),
     )
@@ -251,8 +254,8 @@ def _expect_placement(
 
 @pytest.mark.asyncio
 async def test_decline_then_success_preserves_review_until_placed(checkout):
-    """FEAT-004 TASK-004 AC-004: check decline and retry state and totals."""
-    shopper = await checkout.prepare("retry", laptop=2, mouse=1)
+    """FEAT-004 TASK-002 AC-002: check decline and retry state and totals."""
+    shopper = await checkout.prepare(laptop=2, mouse=1)
     before = await checkout.snapshot()
     _CHECK.assertEqual(before.counts, (0, 0, 0))
     _CHECK.assertEqual(before.stock, {"laptop": 3, "mouse": 1})
@@ -261,7 +264,7 @@ async def test_decline_then_success_preserves_review_until_placed(checkout):
         {shopper.owner: {"laptop": 2, "mouse": 1}},
     )
 
-    _error(await shopper.submit(simulated_outcome="decline"),
+    _error(await shopper.submit("declined-key", simulated_outcome="decline"),
            "simulated_decline")
     _CHECK.assertEqual(await checkout.snapshot(), before)
 
@@ -271,10 +274,10 @@ async def test_decline_then_success_preserves_review_until_placed(checkout):
     _expect_placement(before, await checkout.snapshot(), shopper.owner,
                       {"laptop": 2, "mouse": 1})
     async with checkout.sessions() as database:
-        saved = (await database.execute(select(shopper_order))).one()
+        saved = (await database.execute(select(orders))).one()
         lines = (await database.execute(select(order_line))).all()
     _CHECK.assertEqual(saved.id, placed.json()["order_id"])
-    _CHECK.assertEqual(saved.shopper_id, shopper.owner)
+    _CHECK.assertEqual(saved.cart_id, shopper.owner)
     _CHECK.assertEqual(saved.status, "Placed")
     _CHECK.assertEqual(
         (saved.subtotal_minor, saved.discount_minor, saved.total_minor),
@@ -291,8 +294,8 @@ async def test_decline_then_success_preserves_review_until_placed(checkout):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["price", "stock", "unpublished"])
 async def test_one_changed_line_rejects_entire_order(checkout, case):
-    """FEAT-004 TASK-004 AC-004: check all lines after catalog conflict."""
-    shopper = await checkout.prepare("stale", laptop=2, mouse=1)
+    """FEAT-004 TASK-002 AC-002: check all lines after catalog conflict."""
+    shopper = await checkout.prepare(laptop=2, mouse=1)
     changes, code, issue = {
         "price": ({"price_minor": 2800}, "stale_quote", "review_required"),
         "stock": ({"stock": 0}, "stock_conflict", "insufficient_stock"),
@@ -324,11 +327,11 @@ async def test_one_changed_line_rejects_entire_order(checkout, case):
 
 @pytest.mark.asyncio
 async def test_stock_write_failure_rolls_back_multiline_order(checkout):
-    """FEAT-004 TASK-004 AC-004: roll back a completed stock write.
+    """FEAT-004 TASK-002 AC-002: roll back a completed stock write.
 
     A sequence records the injected failure even after rollback.
     """
-    shopper = await checkout.prepare("rollback", laptop=2, mouse=1)
+    shopper = await checkout.prepare(laptop=2, mouse=1)
     async with checkout.sessions.begin() as database:
         await database.execute(text("CREATE SEQUENCE test_stock_failure"))
         await database.execute(text("""
@@ -377,9 +380,9 @@ async def test_stock_write_failure_rolls_back_multiline_order(checkout):
 
 @pytest.mark.asyncio
 async def test_parallel_shoppers_contend_for_the_last_unit(checkout):
-    """FEAT-004 TASK-004 AC-004: check the winner and losing cart."""
-    first = await checkout.prepare("first", mouse=1)
-    second = await checkout.prepare("second", mouse=1)
+    """FEAT-004 TASK-002 AC-002: check the winner and losing cart."""
+    first = await checkout.prepare(mouse=1)
+    second = await checkout.prepare(mouse=1)
     before = await checkout.snapshot()
     _CHECK.assertEqual(before.counts, (0, 0, 0))
     _CHECK.assertEqual(before.stock, {"laptop": 3, "mouse": 1})
@@ -414,21 +417,21 @@ async def test_parallel_shoppers_contend_for_the_last_unit(checkout):
     _expect_placement(before, await checkout.snapshot(), winner.owner,
                       {"mouse": 1})
     async with checkout.sessions() as database:
-        order = (await database.execute(select(shopper_order))).one()
+        order = (await database.execute(select(orders))).one()
     _CHECK.assertEqual(order.id, placed.json()["order_id"])
-    _CHECK.assertEqual(order.shopper_id, winner.owner)
+    _CHECK.assertEqual(order.cart_id, winner.owner)
 
 
 @pytest.mark.asyncio
 async def test_simultaneous_replay_and_conflicting_key(checkout):
-    """FEAT-004 TASK-004 AC-004: compare same-key replay and conflict."""
-    shopper = await checkout.prepare("replay", mouse=1)
+    """FEAT-004 TASK-002 AC-002: compare same-key replay and conflict."""
+    shopper = await checkout.prepare(mouse=1)
     before = await checkout.snapshot()
     _CHECK.assertEqual(before.counts, (0, 0, 0))
     _CHECK.assertEqual(before.stock, {"laptop": 3, "mouse": 1})
 
     first, replay = await checkout.race(
-        select(cart.c.shopper_id).where(cart.c.shopper_id == shopper.owner),
+        select(cart.c.id).where(cart.c.id == shopper.owner),
         shopper.submit, shopper.submit,
     )
     _CHECK.assertEqual((first.status_code, replay.status_code), (201, 201))
@@ -443,14 +446,18 @@ async def test_simultaneous_replay_and_conflicting_key(checkout):
 
 @pytest.mark.asyncio
 async def test_lost_response_replay_does_not_clear_new_cart(checkout):
-    """FEAT-004 TASK-004 AC-004: lose the response after the commit."""
-    shopper = await checkout.prepare("disconnected", mouse=1)
+    """FEAT-004 TASK-002 AC-002: lose the response after the commit."""
+    shopper = await checkout.prepare(mouse=1)
     before = await checkout.snapshot()
     _CHECK.assertEqual(before.counts, (0, 0, 0))
     _CHECK.assertEqual(before.stock, {"laptop": 3, "mouse": 1})
 
+    original_confirmation = None
+
     async def lose_response(response: Response) -> None:
+        nonlocal original_confirmation
         _CHECK.assertEqual(response.status_code, 201)
+        original_confirmation = await response.aread()
         raise ReadError("Simulated disconnect", request=response.request)
 
     hooks = shopper.client.event_hooks["response"]
@@ -462,8 +469,6 @@ async def test_lost_response_replay_does_not_clear_new_cart(checkout):
         hooks.remove(lose_response)
     _expect_placement(before, await checkout.snapshot(), shopper.owner,
                       {"mouse": 1})
-    async with checkout.sessions() as database:
-        original_order = await database.scalar(select(shopper_order.c.id))
 
     added = await shopper.client.put(f"{_ITEMS}/laptop", json={"quantity": 1})
     _CHECK.assertEqual(added.status_code, 200)
@@ -471,17 +476,14 @@ async def test_lost_response_replay_does_not_clear_new_cart(checkout):
     _CHECK.assertEqual(after_add.cart_items, {shopper.owner: {"laptop": 1}})
     replay = await shopper.submit()
     _CHECK.assertEqual(replay.status_code, 201)
-    _CHECK.assertEqual(
-        replay.json(),
-        {"order_id": original_order, "status": "Placed"},
-    )
+    _CHECK.assertEqual(replay.content, original_confirmation)
     _CHECK.assertEqual(await checkout.snapshot(), after_add)
 
 
 @pytest.mark.asyncio
 async def test_checkout_telemetry_excludes_input(checkout, caplog):
-    """FEAT-004 TASK-004 AC-004: omit inputs on rejection and placement."""
-    shopper = await checkout.prepare("privacy", mouse=1)
+    """FEAT-004 TASK-002 AC-002: omit inputs on rejection and placement."""
+    shopper = await checkout.prepare(mouse=1)
     before = await checkout.snapshot()
     _CHECK.assertEqual(before.counts, (0, 0, 0))
     _CHECK.assertEqual(before.stock, {"laptop": 3, "mouse": 1})
@@ -496,23 +498,32 @@ async def test_checkout_telemetry_excludes_input(checkout, caplog):
         _CHECK.assertEqual(await checkout.snapshot(), before)
         placed = await shopper.submit(key)
         _CHECK.assertEqual(placed.status_code, 201)
+        replay = await shopper.submit(key)
+        _CHECK.assertEqual(replay.content, placed.content)
     _expect_placement(before, await checkout.snapshot(), shopper.owner,
                       {"mouse": 1})
-    for response in (rejected, placed):
+    link = urlsplit(placed.json()["tracking_link"])
+    credential = link.fragment.removeprefix("credential=")
+    for response in (rejected, placed, replay):
         _CHECK.assertIn(response.headers["X-Correlation-ID"], caplog.text)
-        for value in (*_DETAILS.values(), key, marker,
-                      shopper.quote["quote_reference"]):
-            _CHECK.assertNotIn(value, caplog.text)
+    for value in (
+        *_DETAILS.values(), key, marker, shopper.quote["quote_reference"],
+        shopper.client.cookies[CART_COOKIE], credential,
+    ):
+        _CHECK.assertNotIn(value, caplog.text)
+        _CHECK.assertNotIn(value, rejected.text)
+    for response in (placed, replay):
+        for value in (key, marker, shopper.quote["quote_reference"]):
             _CHECK.assertNotIn(value, response.text)
 
 
 @pytest.mark.asyncio
 async def test_checkout_commit_blocks_stale_admin_edit(checkout, monkeypatch):
-    """dea542aea3fa4e83a13d1caf717ad578 TASK-001 AC-001.
+    """FEAT-004 TASK-002 AC-002.
 
     Verify a real checkout row lock prevents a stale admin stock edit.
     """
-    shopper = await checkout.prepare("admin-race", laptop=1)
+    shopper = await checkout.prepare(laptop=1)
     product_state = select(product.c.stock, product.c.version).where(
         product.c.id == "laptop",
     )
@@ -584,8 +595,8 @@ async def test_checkout_commit_blocks_stale_admin_edit(checkout, monkeypatch):
 async def test_absolute_stock_edit_racing_placement_cannot_lose_write(
     checkout, monkeypatch,
 ):
-    """FEAT-006/TASK-003/AC-003: reject checkout behind a stock edit."""
-    shopper = await checkout.prepare("stock-edit-first", laptop=1)
+    """FEAT-004/TASK-002/AC-002: reject checkout behind a stock edit."""
+    shopper = await checkout.prepare(laptop=1)
     before = await checkout.snapshot()
     product_version = select(product.c.version).where(
         product.c.id == "laptop",
