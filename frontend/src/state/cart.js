@@ -11,7 +11,7 @@ export const detailFields = [
 ];
 
 const emptyCheckout = {
-  details: {}, quote: null, outcome: 'success', attempt: null, notice: null, orderId: null,
+  details: {}, quote: null, outcome: 'success', attempt: null, notice: null, confirmation: null,
 };
 
 export function useCart() {
@@ -99,7 +99,7 @@ export function useCartState() {
 
   function updateDetails(details) {
     if (!checkout.attempt && !operation.current) {
-      setCheckout((previous) => ({ ...previous, details, quote: null, orderId: null }));
+      setCheckout((previous) => ({ ...previous, details, quote: null, confirmation: null }));
     }
   }
 
@@ -148,16 +148,16 @@ export function useCartState() {
         key: crypto.randomUUID(),
         payload: {
           quote_reference: checkout.quote.quote_reference,
-          fictional_details: checkout.details,
+          fictional_details: { ...checkout.details },
           simulated_outcome: checkout.outcome,
         },
       };
       setCheckout((previous) => ({ ...previous, attempt, notice: null }));
       try {
-        const orderId = await placeOrder(attempt, signal);
+        const confirmation = await placeOrder(attempt, signal);
         signal.throwIfAborted();
         setCart((previous) => previous && { ...previous, lines: [] });
-        setCheckout({ ...emptyCheckout, orderId });
+        setCheckout({ ...emptyCheckout, confirmation });
         await refresh(signal);
       } catch (error) {
         if (signal.aborted) {
@@ -170,24 +170,27 @@ export function useCartState() {
             ...previous, quote: null, attempt: null, notice: 'key_conflict',
           }));
           await refresh(signal);
-        } else if (['stale_quote', 'stock_conflict'].includes(error.code)) {
+        } else if (['stale_quote', 'stock_conflict'].includes(error.code)
+            || (!checkout.attempt && error.code === 'cart_bootstrap_required')) {
           setCheckout((previous) => ({
             ...previous, quote: null, attempt: null, notice: 'cart_changed',
           }));
           await refresh(signal);
-        } else if ([400, 401, 403, 422].includes(error.status)) {
+        } else if (!checkout.attempt && [400, 401, 403, 422].includes(error.status)) {
           setCheckout((previous) => ({
             ...previous, quote: null, attempt: null, notice: 'order_rejected',
           }));
         } else {
-          setCheckout((previous) => ({ ...previous, notice: 'uncertain' }));
+          const notice = error.code === 'cart_bootstrap_required' ? 'cart_unavailable' : 'uncertain';
+          setCheckout((previous) => ({ ...previous, notice }));
         }
       }
     });
   }
 
   return {
-    cart, cartError, pending, checkout, changeItem, updateDetails, requestReview, selectOutcome,
+    cart, cartError, pending, changeItem, updateDetails, requestReview, selectOutcome,
+    checkout: { ...checkout, orderId: checkout.confirmation?.order_id },
     submitOrder, refreshCart: () => perform('refresh', refresh),
   };
 }

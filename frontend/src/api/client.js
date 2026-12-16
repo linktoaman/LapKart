@@ -41,6 +41,7 @@ export function createApiClient({ getCsrfToken } = {}) {
       response = await fetch(requestPath, {
         method: requestMethod,
         headers: requestHeaders,
+        mode: 'same-origin',
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'error',

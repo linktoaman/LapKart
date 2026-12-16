@@ -63,10 +63,15 @@ export function quoteCart(signal) {
 
 export async function placeOrder({ key, payload }, signal) {
   const order = await write(`${checkoutPath}/orders`, 'POST', signal, payload, key);
-  if (order?.status !== 'Placed' || typeof order.order_id !== 'string' || !order.order_id) {
+  const prefix = `/orders/${order?.order_id}#credential=`;
+  const link = order?.tracking_link;
+  if (order?.status !== 'Placed' || typeof order.order_id !== 'string'
+      || !/^[A-Za-z0-9_-]+$/.test(order.order_id) || !Array.isArray(order.receipt?.lines)
+      || !order.fictional_details || typeof link !== 'string' || !link.startsWith(prefix)
+      || link.length !== prefix.length + 43 || !/^[A-Za-z0-9_-]{43}$/.test(link.slice(prefix.length))) {
     throw new ApiError('LapKart returned an unexpected order acknowledgement.');
   }
-  return order.order_id;
+  return order;
 }
 
 export function itemMessage(issue, allowedQuantity) {

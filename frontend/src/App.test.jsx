@@ -435,12 +435,6 @@ function mockCheckout(outcomes) {
     if (path === '/api/v1/checkout/quote') {
       return Response.json({ ...cart, quote_reference: 'reviewed_quote' });
     }
-    if (path === '/api/v1/orders/order-atlas' && placed) {
-      return Response.json({
-        ...cart, id: 'order-atlas', status: 'Placed', final_total_minor: cart.total_minor,
-        fictional_details: submissions.at(-1).payload.fictional_details,
-      });
-    }
     if (path === '/api/v1/checkout/orders') {
       submissions.push({
         key: options.headers.get('Idempotency-Key'),
@@ -456,7 +450,11 @@ function mockCheckout(outcomes) {
         return Response.json({ code: result }, { status: 409 });
       }
       placed = true;
-      return Response.json({ status: 'Placed', order_id: 'order-atlas' });
+      return Response.json({
+        status: 'Placed', order_id: 'order-atlas', receipt: cart,
+        fictional_details: submissions.at(-1).payload.fictional_details,
+        tracking_link: `/orders/order-atlas#credential=${'s'.repeat(43)}`,
+      });
     }
     throw new Error(`Unexpected commerce request: ${path}`);
   });
@@ -578,7 +576,7 @@ test('requires a fresh review after an idempotency key conflict', async () => {
 });
 
 /** 71d309987d9f42329786da195a357acd TASK-002 AC-002: Verify fresh status and saved snapshots. */
-test('reloads the saved tracking status and uses purchase snapshots in confirmation', async () => {
+test('reloads the saved tracking status and shows purchase snapshots', async () => {
   const order = {
     id: 'order-snapshots', status: 'Packed', currency: 'USD',
     subtotal_minor: 150000, discount_minor: 5000, final_total_minor: 145000,
@@ -610,10 +608,6 @@ test('reloads the saved tracking status and uses purchase snapshots in confirmat
   expect(document.querySelector('#order-progress-title + [role="status"]').textContent)
     .toBe('Current status: Shipped');
 
-  await openPreview(`${trackingPath}/confirmation`);
-  expect(document.querySelector('h1').textContent).toBe('Simulated order placed');
-  expect(document.querySelector('main [role="status"]').textContent)
-    .toBe('Current status: Shipped');
   expect(document.querySelector('[aria-label="Purchased items"]').textContent)
     .toMatch(/Atlas at purchase.*2 × \$750\.00.*\$1,500\.00/);
   expect(document.querySelector('[aria-label="Order summary"]').textContent)
@@ -623,10 +617,10 @@ test('reloads the saved tracking status and uses purchase snapshots in confirmat
   expect(fetchCatalog).not.toHaveBeenCalled();
 
   order.status = 'Delivered';
-  await clickMainLink('Track order');
+  await openPreview(trackingPath, 'delivered-reload');
   expect(currentStep()).toBe('Delivered');
   const detailReads = fetchCommerce.mock.calls.filter(([path]) => path === detailPath);
-  expect(detailReads).toHaveLength(4);
+  expect(detailReads).toHaveLength(3);
   expect(detailReads.at(-1)[1]).toEqual(expect.objectContaining({
     method: 'GET', credentials: 'same-origin', cache: 'no-store',
   }));

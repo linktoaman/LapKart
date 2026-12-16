@@ -8,10 +8,9 @@ test('The cart recalculates quantities and blocks checkout with unresolved stock
   const sleeve = checkout.product('juniper-sleeve');
   const blocked = page.getByRole('button', { name: 'Continue to checkout', exact: true });
 
-  await test.step('Given a signed-in shopper has an empty cart', async () => {
-    await checkout.seed('empty-cart');
-    await checkout.signIn(page);
-    await page.goto('/cart');
+  await test.step('Given an anonymous shopper has an empty browser cart', async () => {
+    await checkout.seed();
+    await checkout.openCart(page, 'empty-cart');
     await expect(page.getByText('Your cart is empty.', { exact: true })).toBeVisible();
   });
   await test.step('And the catalog has a Juniper Notebook for $800.00 and three Juniper Sleeves for $40.00 each', async () => {
