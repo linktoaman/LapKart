@@ -1,10 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
-import request from './client.js';
+import request, { ApiError } from './client.js';
 
 const productsPath = '/api/v1/admin/products';
 const ordersPath = '/api/v1/admin/orders';
 const productPath = (id) => `${productsPath}/${encodeURIComponent(id)}`;
 const orderPath = (id) => `${ordersPath}/${encodeURIComponent(id)}`;
+
+async function requestVersionedOrder(path, { signal, values } = {}) {
+  const { data, headers } = await request(path, {
+    credentials: 'omit',
+    includeResponseHeaders: true,
+    signal,
+    ...(values && {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(values),
+    }),
+  });
+  const statusVersion = Number(headers.get('X-Order-Status-Version'));
+  if (!Number.isSafeInteger(statusVersion) || statusVersion < 1) {
+    throw new ApiError('LapKart returned an unexpected order response.');
+  }
+  const { id, lines, status, currency, final_total_minor: total } = data;
+  return { id, lines, status, currency, total, statusVersion };
+}
 
 function write(path, method, payload, signal) {
   return request(path, {
@@ -35,7 +54,7 @@ export function getOrder(id, { signal } = {}) {
   if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) {
     return Promise.resolve(null);
   }
-  return request(orderPath(id), { signal });
+  return requestVersionedOrder(orderPath(id), { signal });
 }
 
 export function saveProduct(id, values, signal) {
@@ -65,12 +84,11 @@ export function uploadImage(product, file, alt, signal) {
   });
 }
 
-export function updateOrder(order, values, signal) {
-  return write(`${orderPath(order.id)}/status`, 'PATCH', {
-    expected_status: order.status,
-    expected_status_version: order.status_version,
-    ...values,
-  }, signal);
+export function updateOrder({ id, status, statusVersion }, values, signal) {
+  return requestVersionedOrder(`${orderPath(id)}/status`, {
+    signal,
+    values: { ...values, expected_status: status, expected_status_version: statusVersion },
+  });
 }
 
 export function useAdminRead(load, id) {

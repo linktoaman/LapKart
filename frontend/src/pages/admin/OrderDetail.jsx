@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getOrder, updateOrder, useAdminAction, useAdminRead } from '../../api/admin.js';
+import { priceLabel } from '../../api/catalog.js';
 import AsyncState, { Button, LiveStatus } from '../../components/AsyncState.jsx';
-import OrderReceipt from '../../components/OrderReceipt.jsx';
 
 const nextStatus = { Placed: 'Packed', Packed: 'Shipped', Shipped: 'Delivered' };
 const statuses = [...Object.keys(nextStatus), 'Delivered'];
+const unavailableMessage = 'This simulated order is unavailable.';
 const reasons = [
   'Corrected a simulated scan',
   'Reversed a premature update',
@@ -28,27 +29,16 @@ function CorrectionField({ name, label, value, options, placeholder, error, onCh
   );
 }
 
-function CorrectionHistory({ history }) {
+function PublicOrderSummary({ lines, total, currency }) {
   return (
-    <section className="card admin-stack" aria-labelledby="correction-history-title">
-      <h2 id="correction-history-title">Recorded corrections</h2>
-      {history.length ? (
-        <ul className="admin-list" role="list">
-          {history.map((entry) => (
-            <li key={entry.id}>
-              <div>
-                <strong>{entry.old_status} → {entry.new_status}</strong>
-                <p>{entry.reason}</p>
-                <p className="muted">
-                  {entry.actor} · <time dateTime={entry.occurred_at}>
-                    {new Date(entry.occurred_at).toLocaleString()}
-                  </time>
-                </p>
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : <p>No corrections recorded.</p>}
+    <section className="card admin-stack" aria-label="Order summary">
+      <h2>Order summary</h2>
+      <ul className="admin-list" role="list">
+        {lines.map(({ product_id: productId, name, quantity }) => (
+          <li key={productId}><strong>{name}</strong><span>Quantity: {quantity}</span></li>
+        ))}
+      </ul>
+      <p><strong>Total:</strong> {priceLabel(total, currency)}</p>
     </section>
   );
 }
@@ -112,8 +102,11 @@ function OrderControls({ initialOrder }) {
 
   function refresh() {
     run((signal) => getOrder(order.id, { signal }), (latest) => {
-      setConflict({ latest });
-    }, () => setConflict({ error: 'Could not refresh the order. Try again.' }));
+      setConflict(latest ? { latest } : { unavailable: true });
+    }, (error) => {
+      setConflict(error.status === 404
+        ? { unavailable: true } : { error: 'Could not refresh the order. Try again.' });
+    });
   }
 
   function acceptLatest() {
@@ -124,6 +117,10 @@ function OrderControls({ initialOrder }) {
       ? { target: 'Your selected status is now current. Choose a different status.' } : {});
     setNotice('Latest status loaded. Review your correction before submitting.');
     statusHeading.current?.focus();
+  }
+
+  if (conflict?.unavailable) {
+    return <AsyncState state="empty" emptyMessage={unavailableMessage} />;
   }
 
   return (
@@ -139,7 +136,7 @@ function OrderControls({ initialOrder }) {
             {conflict.error && <p role="alert">{conflict.error}</p>}
             {conflict.latest ? (
               <>
-                <p>Latest status: <strong>{conflict.latest.status}</strong> (revision {conflict.latest.status_version}).</p>
+                <p>Latest status: <strong>{conflict.latest.status}</strong></p>
                 <Button variant="secondary" onClick={acceptLatest}>I have reviewed the latest status</Button>
               </>
             ) : <Button variant="secondary" disabled={pending} onClick={refresh}>Refresh order</Button>}
@@ -166,8 +163,7 @@ function OrderControls({ initialOrder }) {
         </fieldset>
         <Button type="submit" disabled={blocked}>Record correction</Button>
       </form>
-      <CorrectionHistory history={order.correction_history} />
-      <OrderReceipt order={order} />
+      <PublicOrderSummary lines={order.lines} total={order.total} currency={order.currency} />
     </>
   );
 }
@@ -178,7 +174,7 @@ function OrderContent({ id }) {
     return <OrderControls initialOrder={data} />;
   }
   return <AsyncState state={state === 'missing' ? 'empty' : state} onRetry={retry}
-    loadingMessage="Loading simulated order…" emptyMessage="This simulated order is unavailable."
+    loadingMessage="Loading simulated order…" emptyMessage={unavailableMessage}
     errorMessage="Could not load the simulated order."
   />;
 }
@@ -189,7 +185,7 @@ export default function OrderDetail() {
     <div className="admin-stack admin-editor">
       <Link className="admin-back" to="/admin">Back to dashboard</Link>
       <section className="intro" aria-labelledby="page-title">
-        <p className="eyebrow">Staff order controls</p>
+        <p className="eyebrow">Public retailer tools</p>
         <h1 id="page-title" tabIndex={-1}>Simulated order {id}</h1>
         <p>No payment or shipment takes place.</p>
       </section>

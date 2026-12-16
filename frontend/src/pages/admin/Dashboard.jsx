@@ -35,7 +35,7 @@ export default function Dashboard() {
   return (
     <div className="admin-stack">
       <section className="intro" aria-labelledby="page-title">
-        <p className="eyebrow">Retailer staff</p>
+        <p className="eyebrow">Public retailer tools</p>
         <h1 id="page-title" tabIndex={-1}>Admin Dashboard</h1>
       </section>
       <div className="admin-dashboard">
@@ -77,9 +77,12 @@ export default function Dashboard() {
           )}
           {orderList.length > 0 && (
             <ul className="admin-list" role="list">
-              {orderList.map(({ id, status }) => (
+              {orderList.map(({ id, status, currency, final_total_minor: total }) => (
                 <li key={id}>
-                  <div><strong>{id}</strong><p className="muted">{status}</p></div>
+                  <div>
+                    <strong>{id}</strong>
+                    <p className="muted">{status} · {priceLabel(total, currency)}</p>
+                  </div>
                   <Link className="button button--secondary" aria-label={`View order ${id}`}
                     to={`/admin/orders/${encodeURIComponent(id)}`}
                   >

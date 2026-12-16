@@ -3,21 +3,17 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test as base, type Page } from '@playwright/test';
-import { openHistory, money } from './order-tracking';
-import { receiveShopperLink, requestShopperLink } from './pilot-access';
+import { money } from './order-tracking';
 
 type Product = { id: string; name: string; stock: number; price_minor: number; currency: string };
 type Image = { alt: string; content_type: string; filename: string; bytes_base64: string };
-type Correction = { old_status: string; new_status: string; reason: string; actor: string; occurred_at: string };
 type Order = {
   id: string; currency: string; status: string; final_total_minor: number;
   fictional_details: Record<string, string>;
   lines: { name: string; quantity: number; unit_price_minor: number }[];
-  correction_history: Correction[];
 };
 type Seed = {
   scenarios: Record<string, string[]>;
-  invites: Record<string, { email: string }>;
   products: Record<string, Product>;
   image_assets: Record<string, Image>;
   orders: Record<string, Order>;
@@ -27,7 +23,7 @@ type Seed = {
 type Records<Group extends Exclude<keyof Seed, 'scenarios'>> = Seed[Group][string];
 type AdminFixture = {
   record: <Group extends Exclude<keyof Seed, 'scenarios'>>(group: Group, key: string) => Records<Group>;
-  signInShopper: (page: Page) => Promise<void>;
+  trackingLink: (order: Order) => string;
 };
 
 const root = resolve(__dirname, '..');
@@ -35,7 +31,7 @@ const backend = resolve(root, '../backend');
 const run = promisify(execFile);
 
 async function database(action: string, facId: string) {
-  await run(resolve(root, '.tmp/backend-venv/bin/python'), [
+  const { stdout } = await run(resolve(root, '.tmp/backend-venv/bin/python'), [
     resolve(__dirname, 'admin_operations_seed.py'), action, facId,
   ], {
     cwd: backend,
@@ -49,9 +45,10 @@ async function database(action: string, facId: string) {
       PYTHONDONTWRITEBYTECODE: '1',
     },
   });
+  return stdout;
 }
 
-export const test = base.extend<{ admin: AdminFixture; staffPage: Page }>({
+export const test = base.extend<{ admin: AdminFixture; retailerPage: Page }>({
   admin: async ({}, use, testInfo) => {
     const seed: Seed = JSON.parse(await readFile(resolve(root, 'fixtures/feat-006-admin-operations.seed.json'), 'utf8'));
     const facId = testInfo.tags.find((tag) => tag.startsWith('@FAC-'))?.slice(1);
@@ -63,48 +60,43 @@ export const test = base.extend<{ admin: AdminFixture; staffPage: Page }>({
       }
       return seed[group][key];
     }
-    await database('seed', facId);
+    const output = await database('seed', facId);
     try {
+      const links: Record<string, string> = JSON.parse(output);
       await use({
         record,
-        signInShopper: async (page) => {
-          const { email } = record('invites', 'admin-operations-shopper');
-          await page.goto('/sign-in');
-          const previous = await requestShopperLink(page, email);
-          await page.goto(await receiveShopperLink(page, email, previous));
-          await page.getByRole('button', { name: 'Continue', exact: true }).click();
-          await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+        trackingLink: (order) => {
+          if (!Object.hasOwn(links, order.id)) throw new Error('No tracking link for this fixture order');
+          return links[order.id];
         },
       });
     } finally {
       await database('cleanup', facId);
     }
   },
-  staffPage: async ({ browser, page, baseURL, ignoreHTTPSErrors, locale }, use, testInfo) => {
+  retailerPage: async ({ browser, page, baseURL, ignoreHTTPSErrors, locale }, use, testInfo) => {
     const recordVideo = Boolean(page.video());
     const context = await browser.newContext({
       baseURL, ignoreHTTPSErrors, locale,
-      ...(recordVideo ? { recordVideo: { dir: testInfo.outputPath('staff-video') } } : {}),
+      ...(recordVideo ? { recordVideo: { dir: testInfo.outputPath('retailer-video') } } : {}),
     });
-    const staff = await context.newPage();
+    const retailer = await context.newPage();
     try {
-      await use(staff);
+      await use(retailer);
     } finally {
       await context.close();
-      const video = staff.video();
+      const video = retailer.video();
       if (video) {
-        const path = testInfo.outputPath('staff.webm');
+        const path = testInfo.outputPath('retailer.webm');
         await video.saveAs(path);
-        await testInfo.attach('Staff browser video', { path, contentType: 'video/webm' });
+        await testInfo.attach('Retailer browser video', { path, contentType: 'video/webm' });
       }
     }
   },
 });
 
-export async function signInStaff(page: Page) {
-  await page.goto('/admin/sign-in');
-  await page.getByRole('link', { name: 'Sign in with retailer', exact: true }).click();
-  await page.getByRole('button', { name: 'Verify operations staff identity', exact: true }).click();
+export async function openRetailerDashboard(page: Page) {
+  await page.goto('/admin');
   await expect(page.getByRole('heading', { name: 'Admin Dashboard', exact: true })).toBeVisible();
 }
 
@@ -112,15 +104,14 @@ export function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true });
 }
 
-export async function openStaffOrder(page: Page, order: Order) {
-  await page.goto('/admin');
+export async function openRetailerOrder(page: Page, order: Order) {
+  await openRetailerDashboard(page);
   await page.getByRole('link', { name: `View order ${order.id}`, exact: true }).click();
   await expect(page.getByRole('heading', { name: `Simulated order ${order.id}`, exact: true })).toBeVisible();
 }
 
-export async function openShopperOrder(page: Page, order: Order) {
-  await openHistory(page);
-  await page.getByRole('link', { name: `Track order ${order.id}`, exact: true }).click();
+export async function openShopperOrder(page: Page, link: string) {
+  await page.goto(link);
 }
 
 export async function expectReceipt(page: Page, order: Order) {

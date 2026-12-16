@@ -259,6 +259,9 @@ function ListingForm({ initialListing, specFieldsByType, type, created }) {
       if (listing && error.status === 409) {
         setConflict({});
         setFocusTarget({ conflict: true });
+      } else if (error.code === 'invalid_origin') {
+        setFailure('Open the retailer tools directly on this site to update the listing.');
+        setFocusTarget({});
       } else {
         onError(error);
       }

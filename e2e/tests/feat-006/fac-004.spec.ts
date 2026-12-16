@@ -1,66 +1,49 @@
 import { expect } from '@playwright/test';
-import { button, openShopperOrder, openStaffOrder, signInStaff, test } from '../../support/admin-operations';
+import { button, openRetailerOrder, openShopperOrder, test } from '../../support/admin-operations';
 
-test('An explained correction updates tracking and leaves a staff record', {
+test('An anonymous correction updates the private tracking view without exposing audit', {
   tag: ['@FEAT-006', '@FAC-004'],
-}, async ({ admin, page, staffPage }) => {
-  test.setTimeout(60_000);
+}, async ({ admin, page, retailerPage }) => {
   const correction = admin.record('correction_cases', 'admin-correction-premature-packing');
   const sleeve = admin.record('orders', correction.order_id);
   const other = admin.record('orders', 'ceda6000000040008000000000000003');
-  const [existing] = other.correction_history;
-  const history = staffPage.getByRole('region', { name: 'Recorded corrections', exact: true });
-  const rows = history.getByRole('listitem');
-  const reason = staffPage.getByLabel('Correction reason', { exact: true });
+  const trackingLink = admin.trackingLink(sleeve);
+  const reason = retailerPage.getByLabel('Correction reason', { exact: true });
+  const target = retailerPage.getByLabel('Target status', { exact: true });
+  const history = retailerPage.getByRole('region', { name: 'Recorded corrections', exact: true });
   const progress = page.getByRole('region', { name: 'Simulated progress', exact: true });
-  let originalHistory: string[];
 
-  await test.step("Given a shopper's order for one Cedar Sleeve shows Packed even though the update was premature", async () => {
-    await admin.signInShopper(page);
-    await openShopperOrder(page, sleeve);
+  await test.step('Given the shopper has a separate tracking link showing Packed', async () => {
+    await openShopperOrder(page, trackingLink);
     await expect(progress.getByRole('status')).toHaveText('Current status: Packed');
   });
-  await test.step('And another order already has a recorded correction', async () => {
-    await signInStaff(staffPage);
-    await openStaffOrder(staffPage, other);
-    await expect(rows).toHaveCount(1);
-    await expect(rows.getByText(`${existing.old_status} → ${existing.new_status}`, { exact: true })).toBeVisible();
-    await expect(rows.getByText(existing.reason, { exact: true })).toBeVisible();
-    originalHistory = await rows.allTextContents();
+  await test.step('And the retailer view does not show existing correction history', async () => {
+    await openRetailerOrder(retailerPage, other);
+    await expect(retailerPage.getByRole('heading', { name: 'Current status: Shipped' })).toBeVisible();
+    await expect(history).toHaveCount(0);
   });
-  await test.step('When an authorized staff member tries to correct the sleeve order to Placed without choosing a reason', async () => {
-    await openStaffOrder(staffPage, sleeve);
-    await staffPage.getByLabel('Target status', { exact: true }).selectOption({ label: correction.patch.target_status });
-    await button(staffPage, 'Record correction').click();
-  });
-  await test.step('Then the reason field asks for a reason, the order remains Packed, and no correction is recorded for it', async () => {
+  await test.step('When a visitor tries to correct the status without a reason', async () => {
+    await openRetailerOrder(retailerPage, sleeve);
+    await target.selectOption({ label: correction.patch.target_status });
+    await button(retailerPage, 'Record correction').click();
     await expect(reason).toHaveAttribute('aria-invalid', 'true');
     await expect(reason).toHaveAccessibleDescription(/choose .*reason/i);
-    await staffPage.reload();
-    await expect(staffPage.getByRole('heading', { name: 'Current status: Packed', exact: true })).toBeVisible();
-    await expect(history.getByText('No corrections recorded.', { exact: true })).toBeVisible();
+    await retailerPage.reload();
+    await expect(retailerPage.getByRole('heading', { name: 'Current status: Packed' })).toBeVisible();
   });
-  await test.step('When the staff member chooses “Reversed a premature update” and saves the correction', async () => {
-    await staffPage.getByLabel('Target status', { exact: true }).selectOption({ label: correction.patch.target_status });
+  await test.step('Then a reason allows the correction to persist without showing audit', async () => {
+    await target.selectOption({ label: correction.patch.target_status });
     await reason.selectOption({ label: correction.patch.reason });
-    await button(staffPage, 'Record correction').click();
-    await expect(staffPage.getByText('Correction recorded.', { exact: true })).toBeVisible();
+    await button(retailerPage, 'Record correction').click();
+    await expect(retailerPage.getByText('Correction recorded.', { exact: true })).toBeVisible();
+    await retailerPage.reload();
+    await expect(retailerPage.getByRole('heading', { name: 'Current status: Placed' })).toBeVisible();
+    await expect(history).toHaveCount(0);
+    await expect(retailerPage.locator('main a[href^="/orders/"]')).toHaveCount(0);
   });
-  await test.step('Then the staff correction history records Packed as the previous status, Placed as the corrected status, and “Reversed a premature update” as the reason', async () => {
-    await staffPage.reload();
-    await expect(rows).toHaveCount(1);
-    await expect(rows.getByText('Packed → Placed', { exact: true })).toBeVisible();
-    await expect(rows.getByText(correction.patch.reason, { exact: true })).toBeVisible();
-  });
-  await test.step("And the other order's correction is unchanged", async () => {
-    await openStaffOrder(staffPage, other);
-    await expect(rows).toHaveText(originalHistory);
-  });
-  await test.step('When the shopper opens tracking for the sleeve order', async () => {
-    await page.getByRole('link', { name: 'Back to my orders', exact: true }).click();
-    await page.getByRole('link', { name: `Track order ${sleeve.id}`, exact: true }).click();
-  });
-  await test.step('Then the shopper sees Placed as its current status', async () => {
+  await test.step('And revisiting private tracking reflects the corrected status', async () => {
+    await page.reload();
     await expect(progress.getByRole('status')).toHaveText('Current status: Placed');
+    await expect(page.getByText(correction.patch.reason, { exact: true })).toHaveCount(0);
   });
 });
