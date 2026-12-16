@@ -2,10 +2,9 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { expect, type Browser, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import {
-  continueToCheckout, detailLabels, expectPlaced, expectPrivateTrackingLink, expectTotal,
-  type Placement,
+  continueToCheckout, detailLabels, expectPrivateTrackingLink, expectTotal,
 } from './checkout';
 import { test as base } from './private-tracking-test';
 
@@ -19,6 +18,7 @@ type Seed = {
   products: Record<string, Product>;
   carts: Record<string, { currency: string; items: CartLine[] }>;
   fictional_details: Record<string, Details>;
+  payment_simulations: Record<string, { simulated_outcome: 'success' | 'decline' }>;
   orders: Record<string, Order>;
   status_updates: Record<string, { expected_status: string; status: string }>;
   product_updates: Record<string, { product_id: string; price_minor: number; version: number }>;
@@ -30,9 +30,10 @@ type Tracking = {
   product: (id: string) => Product;
   cart: (id: string) => Seed['carts'][string];
   details: (id: string) => Details;
-  saveStatus: (id: string, orderId: string) => Promise<void>;
-  reprice: (id: string) => Promise<void>;
-  unlist: (id: string) => Promise<void>;
+  outcome: (id: string) => Seed['payment_simulations'][string]['simulated_outcome'];
+  statusUpdate: (id: string) => Seed['status_updates'][string];
+  productUpdate: (id: string) => Seed['product_updates'][string];
+  productCheckpoint: (id: string) => Seed['product_checkpoints'][string];
 };
 
 const root = resolve(__dirname, '..');
@@ -58,7 +59,15 @@ async function database(action: string, payload: unknown) {
   });
 }
 
-export const test = base.extend<{ tracking: Tracking }>({
+export const test = base.extend<{ tracking: Tracking; freshPage: Page }>({
+  freshPage: async ({ browser, ignoreHTTPSErrors, locale }, use) => {
+    const context = await browser.newContext({ ignoreHTTPSErrors, locale });
+    try {
+      await use(await context.newPage());
+    } finally {
+      await context.close();
+    }
+  },
   tracking: async ({}, use, testInfo) => {
     const seed: Seed = JSON.parse(await readFile(resolve(root, 'fixtures/feat-005-order-tracking.seed.json'), 'utf8'));
     const facId = testInfo.tags.find((tag) => /^@FAC-\d+$/.test(tag))?.slice(1);
@@ -90,15 +99,10 @@ export const test = base.extend<{ tracking: Tracking }>({
         product: (id) => record(seed.products, id),
         cart: (id) => record(seed.carts, id),
         details: (id) => record(seed.fictional_details, id),
-        saveStatus: (id, orderId) => {
-          const { expected_status, status } = record(seed.status_updates, id);
-          return database('status', { order_id: orderId, expected_status, status });
-        },
-        reprice: (id) => database('product', record(seed.product_updates, id)),
-        unlist: (id) => {
-          const entry = record(seed.product_checkpoints, id);
-          return database('product', { product_id: entry.id, version: entry.version, published: entry.published });
-        },
+        outcome: (id) => record(seed.payment_simulations, id).simulated_outcome,
+        statusUpdate: (id) => record(seed.status_updates, id),
+        productUpdate: (id) => record(seed.product_updates, id),
+        productCheckpoint: (id) => record(seed.product_checkpoints, id),
       });
     } finally {
       if (seeded) await database('cleanup', products.map(({ id }) => id));
@@ -122,28 +126,22 @@ export async function openCart(page: Page, lines: CartLine[]) {
   await expect(continueToCheckout(page)).toBeVisible();
 }
 
-export async function captureTrackingLink(page: Page, response: Parameters<typeof expectPlaced>[1]) {
-  const orderId = await expectPlaced(page, response);
-  const placement: Placement = await response.json();
-  expectPrivateTrackingLink(placement);
-  const link = page.getByRole('link', { name: 'Track order', exact: true });
-  await expect(link).toBeVisible();
-  const href = await link.getAttribute('href');
-  expect(href === placement.tracking_link, 'Confirmation shows the placement tracking link').toBe(true);
-  return { orderId, url: new URL(placement.tracking_link, page.url()) };
+export function linkGuidance(page: Page) {
+  return page.getByRole('region', { name: 'Private tracking link', exact: true });
 }
 
-export async function withFreshTrackingPage(
-  browser: Browser, url: URL, assertions: (page: Page) => Promise<void>,
-) {
-  const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'en-US' });
-  try {
-    const page = await context.newPage();
-    await page.goto(url.href).catch(() => { throw new Error('Could not open the saved tracking link.'); });
-    await assertions(page);
-  } finally {
-    await context.close();
-  }
+export async function saveTrackingLink(page: Page, orderId: string) {
+  const link = linkGuidance(page).getByRole('link', { name: 'Track order', exact: true });
+  await expect(link).toBeVisible();
+  const trackingLink = new URL((await link.getAttribute('href')) ?? '', page.url());
+  expect(trackingLink.origin).toBe(new URL(page.url()).origin);
+  expectPrivateTrackingLink({ order_id: orderId, status: 'Placed', tracking_link: trackingLink.pathname + trackingLink.hash });
+  return trackingLink;
+}
+
+export async function openTrackingLink(page: Page, url: URL) {
+  await page.goto('about:blank');
+  await page.goto(url.href).catch(() => { throw new Error('Could not open the saved tracking link.'); });
 }
 
 export function money(minor: number, currency: string) {
