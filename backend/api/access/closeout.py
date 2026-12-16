@@ -41,10 +41,24 @@ from api.access.service import (
     redeem_link,
 )
 from api.admin.audit import admin_audit
-from api.cart.models import cart, cart_item, checkout_quote
+from api.cart.models import (
+    anonymous_cart,
+    anonymous_cart_item,
+    anonymous_checkout_quote,
+    cart,
+    cart_item,
+    checkout_quote,
+)
 from api.config import Settings
 from api.db import build_engine
-from api.orders.models import order_line, order_submission, shopper_order
+from api.orders.models import (
+    anonymous_order,
+    anonymous_order_line,
+    anonymous_order_submission,
+    order_line,
+    order_submission,
+    shopper_order,
+)
 
 
 class CloseoutError(RuntimeError):
@@ -144,6 +158,13 @@ _CART_TARGETS = tuple(
 _ORDER_TARGETS = tuple(
     PurgeTarget(table) for table in (order_submission, order_line, shopper_order)
 )
+_ANONYMOUS_TARGETS = tuple(PurgeTarget(table) for table in (
+    anonymous_order_submission, anonymous_order_line, anonymous_order,
+    anonymous_checkout_quote, anonymous_cart_item, anonymous_cart,
+))
+_ANONYMOUS_TABLES = frozenset(
+    target.table.name for target in _ANONYMOUS_TARGETS
+)
 _AUDIT_TARGET = PurgeTarget(admin_audit, admin_audit.c.resource_type == "order")
 
 
@@ -155,7 +176,12 @@ async def _check_inventory(
     database: AsyncSession,
     targets: tuple[PurgeTarget, ...],
     non_participant_tables: frozenset[str],
-) -> None:
+    *, include_anonymous_if_present: bool = False,
+) -> tuple[PurgeTarget, ...]:
+    connection = await database.connection()
+    actual = await connection.run_sync(_database_tables)
+    if include_anonymous_if_present and actual & _ANONYMOUS_TABLES:
+        targets = (*_ANONYMOUS_TARGETS, *targets)
     names = {target.table.name for target in targets}
     if (
         len(names) != len(targets)
@@ -163,10 +189,9 @@ async def _check_inventory(
         or any(target.table.schema is not None for target in targets)
     ):
         raise CloseoutError("Invalid primary store inventory.")
-    connection = await database.connection()
-    actual = await connection.run_sync(_database_tables)
     if actual != names | non_participant_tables:
         raise CloseoutError("Incomplete primary store inventory.")
+    return targets
 
 
 async def run_closeout(
@@ -211,7 +236,10 @@ async def run_closeout(
 
         phase = "primary inventory and credential revocation"
         async with sessions.begin() as database:
-            await _check_inventory(database, targets, non_participant_tables)
+            targets = await _check_inventory(
+                database, targets, non_participant_tables,
+                include_anonymous_if_present=True,
+            )
             now = int(time())
             for table in (invite, session, shopper_link):
                 await database.execute(

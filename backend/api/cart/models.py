@@ -1,4 +1,4 @@
-"""Persist cart revisions and the latest reviewed quote per shopper."""
+"""Persist anonymous carts alongside the historical closeout tables."""
 
 from sqlalchemy import (
     JSON,
@@ -9,8 +9,10 @@ from sqlalchemy import (
     Integer,
     String,
     Table,
+    UniqueConstraint,
 )
 
+from api.access.models import invite
 from api.db import Base
 
 cart = Table(
@@ -18,7 +20,7 @@ cart = Table(
     Base.metadata,
     Column(
         "shopper_id", String(43),
-        ForeignKey("access_invite.shopper_id", ondelete="CASCADE"),
+        ForeignKey(invite.c.shopper_id, ondelete="CASCADE"),
         primary_key=True,
     ),
     Column("revision", BigInteger, nullable=False, server_default="0"),
@@ -50,4 +52,42 @@ checkout_quote = Table(
     Column("reference_hash", String(64), nullable=False),
     Column("review_hash", String(64), nullable=False),
     Column("line_hashes", JSON),
+)
+
+anonymous_cart = Table(
+    "anonymous_cart",
+    Base.metadata,
+    Column("id", String(32), primary_key=True),
+    Column("credential_hash", String(64), nullable=False),
+    Column("last_seen_at", BigInteger, nullable=False),
+    Column("revision", BigInteger, nullable=False, server_default="0"),
+    Column("currency", String(3)),
+    UniqueConstraint("credential_hash"),
+    CheckConstraint("revision >= 0", name="nonnegative_revision"),
+)
+
+anonymous_cart_item = Table(
+    "anonymous_cart_item",
+    Base.metadata,
+    Column(
+        "cart_id", String(32),
+        ForeignKey("anonymous_cart.id", ondelete="CASCADE"), primary_key=True,
+    ),
+    Column("product_id", String(64), primary_key=True),
+    Column("quantity", Integer, nullable=False),
+    CheckConstraint("quantity > 0", name="positive_quantity"),
+)
+
+anonymous_checkout_quote = Table(
+    "anonymous_checkout_quote",
+    Base.metadata,
+    Column(
+        "cart_id", String(32),
+        ForeignKey("anonymous_cart.id", ondelete="CASCADE"), primary_key=True,
+    ),
+    Column("revision", BigInteger, nullable=False),
+    Column("reference_hash", String(64), nullable=False),
+    Column("review_hash", String(64), nullable=False),
+    Column("line_hashes", JSON),
+    CheckConstraint("revision >= 0", name="nonnegative_revision"),
 )
