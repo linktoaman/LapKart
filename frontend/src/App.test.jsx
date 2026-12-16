@@ -42,7 +42,8 @@ beforeEach(async () => {
     if (path === '/api/health') {
       return fetchHealth(path, options);
     }
-    if (path === '/api/v1/home' || path.startsWith('/api/v1/products')) {
+    if (path === '/api/v1/home' || path.startsWith('/api/v1/products')
+      || path.startsWith('/api/v1/compare?')) {
       return fetchCatalog(path, options);
     }
     return fetchAccess(path, options);
@@ -147,6 +148,127 @@ const accessory = {
   specs: {}, images: [], published: true,
 };
 const unlisted = { ...laptop, id: 'retired-model', name: 'Retired model', published: false };
+
+/** FEAT-003 TASK-002 AC-002: Refusing a fourth laptop retains selection and focus. */
+test('keeps the first three laptop toggles and focus on the refused fourth', async () => {
+  const models = [laptop, ...['Studio', 'Road', 'Flex'].map((name) => ({
+    ...laptop, id: name.toLowerCase(), name,
+  }))];
+  fetchCatalog.mockImplementation(async (path) => {
+    const { pathname, searchParams } = new URL(path, 'http://localhost');
+    if (pathname === '/api/v1/compare') {
+      expect(searchParams.getAll('ids')).toEqual(models.slice(0, 3).map(({ id }) => id));
+      return Response.json({
+        products: models.slice(0, 3),
+        rows: [{ key: 'ram_gb', label: 'RAM', unit: 'GB', values: [16, 32, null] }],
+      });
+    }
+    const items = searchParams.has('page_size') ? models.slice(0, 1) : models;
+    return Response.json({ items, total: models.length, facets: {}, page: 1, page_size: 24 });
+  });
+  await openPreview('/catalog');
+
+  const toggles = Array.from(document.querySelectorAll('.product-card button[aria-pressed]'));
+  expect(toggles).toHaveLength(4);
+  await act(async () => toggles.slice(0, 3).forEach((toggle) => toggle.click()));
+  const refused = toggles[3];
+  refused.focus();
+  await act(async () => refused.click());
+
+  expect(document.activeElement).toBe(refused);
+  expect(toggles.map((toggle) => toggle.getAttribute('aria-pressed')))
+    .toEqual(['true', 'true', 'true', 'false']);
+  const notice = document.querySelector('.compare-notice[role="status"]');
+  const firstAnnouncement = notice.firstElementChild;
+  expect(notice.textContent).toContain('up to three laptops');
+
+  await act(async () => refused.click());
+  expect(document.activeElement).toBe(refused);
+  expect(document.querySelector('.compare-notice[role="status"]')).toBe(notice);
+  expect(notice.firstElementChild).not.toBe(firstAnnouncement);
+  expect(notice.textContent).toBe(firstAnnouncement.textContent);
+  const compareLink = document.querySelector('nav a[href="/compare"]');
+  expect(compareLink.textContent).toBe('Compare (3)');
+
+  await act(async () => compareLink.click());
+  const region = document.querySelector('[aria-label="Laptop comparison table"]');
+  expect(region.tabIndex).toBe(0);
+  expect(Array.from(region.querySelectorAll('tbody th, tbody td'), (cell) => cell.textContent))
+    .toEqual(['RAM', '16 GB', '32 GB', 'Unavailable']);
+});
+
+/** FEAT-003 TASK-002 AC-003: Only a server-verified pair displays a match reason. */
+test('shows verified accessory reasons, preserves laptop context, and handles an unverified pair', async () => {
+  const other = { ...laptop, id: 'other-laptop', name: 'Other laptop' };
+  const reason = 'Uses a supported USB connection.';
+  let loadFails = true;
+  let pendingVerification;
+  fetchCatalog.mockImplementation(async (path) => {
+    const { pathname } = new URL(path, 'http://localhost');
+    if (pathname === `/api/v1/products/${laptop.id}/compatible-accessories`) {
+      if (pendingVerification) {
+        return pendingVerification;
+      }
+      return loadFails ? new Response(null, { status: 503 })
+        : Response.json([{ id: accessory.id, reason, rule_version: 'pilot-1' }]);
+    }
+    if (pathname === `/api/v1/products/${other.id}/compatible-accessories`) {
+      return Response.json([]);
+    }
+    if (pathname === '/api/v1/products') {
+      return Response.json({ items: [laptop, other], total: 2, page: 1, page_size: 24 });
+    }
+    return Response.json(pathname.endsWith(`/${accessory.id}`) ? accessory : laptop);
+  });
+  await openPreview(`/products/${laptop.id}`);
+  expect(document.querySelector('main').textContent).toContain('could not load compatible accessories');
+  expect(document.querySelector('main').textContent).not.toContain('no verified recommendations');
+  const retry = Array.from(document.querySelectorAll('main button'))
+    .find((button) => button.textContent === 'Retry');
+  loadFails = false;
+  await act(async () => retry.click());
+  const card = document.querySelector('.recommendation-item article');
+  expect(card.textContent).toContain(reason);
+  expect(card.textContent).toContain('Out of stock');
+
+  await clickMainLink(`View details for ${accessory.name}`);
+  expect(document.querySelector('main').textContent).toContain(`Back to ${laptop.name}`);
+  const picker = document.querySelector('main select');
+  expect(picker.value).toBe(laptop.id);
+  expect(document.querySelector('main').textContent).toContain(`Verified match: ${reason}`);
+
+  await act(async () => {
+    picker.value = other.id;
+    picker.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  expect(document.querySelector('main').textContent).toContain('Compatibility is not verified');
+  expect(document.querySelector('main').textContent).not.toContain(reason);
+
+  await act(async () => {
+    picker.value = laptop.id;
+    picker.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  expect(document.querySelector('main').textContent).toContain(`Verified match: ${reason}`);
+
+  picker.focus();
+  await act(async () => {
+    picker.value = '';
+    picker.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  let finishVerification;
+  pendingVerification = new Promise((resolve) => { finishVerification = resolve; });
+  await act(async () => {
+    picker.value = laptop.id;
+    picker.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  expect(document.activeElement).toBe(picker);
+  expect(document.querySelector('main').textContent).toContain('Checking this laptop and accessory');
+  expect(document.querySelector('main').textContent).not.toContain(reason);
+
+  await act(async () => finishVerification(Response.json([])));
+  expect(document.querySelector('main').textContent).toContain('Compatibility is not verified');
+  expect(document.querySelector('main').textContent).not.toContain(reason);
+});
 
 function mockStorefront({ removedId } = {}) {
   const products = [laptop, accessory];
@@ -283,7 +405,9 @@ test('scrubs the link fragment and redeems only when the shopper selects Continu
     body: new URLSearchParams({ credential }),
   }));
   expect(document.querySelector('h1').textContent).toBe('Welcome to LapKart');
-  expect(document.querySelector('nav').textContent).toBe('HomeSign out');
+  expect(Array.from(document.querySelectorAll('nav a'), (link) => link.textContent))
+    .toEqual(['Home', 'Compare (0)']);
+  expect(document.querySelector('nav button').textContent).toBe('Sign out');
 });
 
 /** fde170a01c1c40b1b40bfb368adfda85 TASK-002 AC-003: An already-used link returns to the request form. */

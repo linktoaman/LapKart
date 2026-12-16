@@ -4,6 +4,7 @@ import request from './api/client.js';
 import AsyncState, { Card } from './components/AsyncState.jsx';
 import Access, { StaffAccess } from './pages/Access.jsx';
 import Catalog from './pages/Catalog.jsx';
+import Compare from './pages/Compare.jsx';
 import Home from './pages/Home.jsx';
 import LinkLanding from './pages/LinkLanding.jsx';
 import ProductDetail from './pages/ProductDetail.jsx';
@@ -105,6 +106,7 @@ export default function AppRoutes({ access, onShopperSignIn, onRetrySession }) {
         <Route path="/" element={<Home><ServiceStatus /></Home>} />
         <Route path="/catalog" element={<Catalog type="laptop" />} />
         <Route path="/accessories" element={<Catalog type="accessory" />} />
+        <Route path="/compare" element={<Compare />} />
         <Route path="/products/:id" element={<ProductDetail />} />
       </Route>
       <Route element={<RequireRole role="admin" access={access} onRetry={onRetrySession} />}>
