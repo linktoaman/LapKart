@@ -1,17 +1,17 @@
 import { expect, test } from '@playwright/test';
-import { detailsLink, expectLoadedImage, expectProductDetail, openHome, results, openStorefront, storefrontFixture } from '../../support/storefront';
+import {
+  detailsLink, expectLoadedImage, expectProductDetail, openHome, openStorefront, productSpecifications,
+  results, specificationValue, storefrontFixture,
+} from '../../support/storefront';
 
 test('A shopper inspects a laptop and a sold-out accessory', {
   tag: ['@FEAT-002', '@FAC-002'],
 }, async ({ page }) => {
-  let fixture: Awaited<ReturnType<typeof storefrontFixture>>;
-  const specifications = page.getByRole('region', { name: 'Specifications', exact: true });
+  const fixture = await storefrontFixture('FAC-002');
+  const specifications = productSpecifications(page);
   const listings = results(page);
-  const specification = (label: string) => specifications.getByText(label, { exact: true })
-    .and(specifications.getByRole('term')).locator('..').getByRole('definition');
 
-  await test.step('Given a signed-in shopper can browse Dell laptops and USB Hubs', async () => {
-    fixture = await storefrontFixture('FAC-002');
+  await test.step('Given the public storefront lists Dell laptops and USB Hubs', async () => {
     await openStorefront(page);
   });
   await test.step('When the shopper selects Dell in the laptop catalog', async () => {
@@ -32,7 +32,7 @@ test('A shopper inspects a laptop and a sold-out accessory', {
     await expectProductDetail(page, laptop);
     await expectLoadedImage(page, fixture.imageAlt(laptop));
     await expect(specifications.getByText('$849.00', { exact: true })).toBeVisible();
-    await expect(specification('RAM')).toHaveText('16 GB');
+    await expect(specificationValue(page, 'RAM')).toHaveText('16 GB');
   });
   await test.step('And the laptop is marked in stock', async () => {
     await expect(specifications.getByText(/^In stock\b/)).toBeVisible();
@@ -53,7 +53,7 @@ test('A shopper inspects a laptop and a sold-out accessory', {
     await expectProductDetail(page, hub);
     await expectLoadedImage(page, fixture.imageAlt(hub));
     await expect(specifications.getByText('$39.00', { exact: true })).toBeVisible();
-    await expect(specification('Required capabilities')).toHaveText('USB-C');
+    await expect(specificationValue(page, 'Required capabilities')).toHaveText('USB-C');
   });
   await test.step('And the hub is marked out of stock and cannot be added to the cart', async () => {
     await expect(specifications.getByText('Out of stock', { exact: true })).toBeVisible();

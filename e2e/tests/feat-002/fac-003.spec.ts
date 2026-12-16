@@ -1,13 +1,14 @@
 import { expect, test } from '@playwright/test';
-import { activeCriterion, expectLaptopResults, searchLaptops, openStorefront, storefrontFixture } from '../../support/storefront';
+import {
+  activeCriterion, expectLaptopResults, openStorefront, searchLaptops, storefrontFixture,
+} from '../../support/storefront';
 
 test('Price and memory filters narrow a laptop brand search together', {
   tag: ['@FEAT-002', '@FAC-003'],
 }, async ({ page }) => {
-  let fixture: Awaited<ReturnType<typeof storefrontFixture>>;
+  const fixture = await storefrontFixture('FAC-003');
 
-  await test.step('Given a signed-in shopper is browsing laptops that vary by brand, price, and memory', async () => {
-    fixture = await storefrontFixture('FAC-003');
+  await test.step('Given the shopper is browsing a public laptop catalog with listings that vary by brand, price, and memory', async () => {
     await openStorefront(page);
     await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();
   });

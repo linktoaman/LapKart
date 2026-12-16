@@ -1,16 +1,18 @@
 import { expect, test } from '@playwright/test';
-import { activeCriterion, expectLaptopResults, laptopSearch, results, searchLaptops, openStorefront, storefrontFixture } from '../../support/storefront';
+import {
+  activeCriterion, expectLaptopResults, laptopSearch, openStorefront, results, searchLaptops,
+  storefrontFixture,
+} from '../../support/storefront';
 
 test('Clearing either conflicting criterion restores results in the laptop catalog', {
   tag: ['@FEAT-002', '@FAC-004'],
 }, async ({ page }) => {
-  let fixture: Awaited<ReturnType<typeof storefrontFixture>>;
+  const fixture = await storefrontFixture('FAC-004');
   const brand = page.getByRole('combobox', { name: 'Brand', exact: true });
   const listings = results(page);
   const noMatches = listings.getByRole('heading', { name: 'No matching products', exact: true });
 
-  await test.step('Given a signed-in shopper is browsing a laptop catalog that contains Dell and ASUS laptops', async () => {
-    fixture = await storefrontFixture('FAC-004');
+  await test.step('Given the shopper is browsing a public laptop catalog that contains Dell and ASUS laptops', async () => {
     await openStorefront(page);
     await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();
   });
