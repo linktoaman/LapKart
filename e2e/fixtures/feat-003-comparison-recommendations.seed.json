@@ -1,0 +1,173 @@
+{
+  "products": {
+    "dell-alder-14": {
+      "id": "dell-alder-14",
+      "type": "laptop",
+      "brand": "Dell",
+      "model": "Alder 14",
+      "name": "Dell Alder 14",
+      "category": null,
+      "description": "A compact laptop for everyday work.",
+      "price_minor": 84900,
+      "currency": "USD",
+      "stock": 7,
+      "specs": {"processor": "Intel Core Ultra 5", "ram_gb": 16, "storage_gb": 512, "screen_inches": 14, "width_mm": 314, "depth_mm": 221, "thickness_mm": 16, "capabilities": ["USB-C"]},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "hp-cove-15": {
+      "id": "hp-cove-15",
+      "type": "laptop",
+      "brand": "HP",
+      "model": "Cove 15",
+      "name": "HP Cove 15",
+      "category": null,
+      "description": "A laptop with extra memory and storage.",
+      "price_minor": 109900,
+      "currency": "USD",
+      "stock": 6,
+      "specs": {"processor": "AMD Ryzen 7", "ram_gb": 32, "storage_gb": 1024, "screen_inches": 15.6, "width_mm": 356, "depth_mm": 234, "thickness_mm": 19, "capabilities": ["USB-A", "HDMI"]},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "lenovo-vale-13": {
+      "id": "lenovo-vale-13",
+      "type": "laptop",
+      "brand": "Lenovo",
+      "model": "Vale 13",
+      "name": "Lenovo Vale 13",
+      "category": null,
+      "description": "A lightweight laptop for study and travel.",
+      "price_minor": 69900,
+      "currency": "USD",
+      "stock": 5,
+      "specs": {"processor": "AMD Ryzen 5", "ram_gb": 8, "storage_gb": null, "screen_inches": 13.3, "width_mm": 299, "depth_mm": 205, "thickness_mm": 14, "capabilities": ["USB-C", "USB-A"]},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "asus-summit-17": {
+      "id": "asus-summit-17",
+      "type": "laptop",
+      "brand": "ASUS",
+      "model": "Summit 17",
+      "name": "ASUS Summit 17",
+      "category": null,
+      "description": "A large-screen laptop with an HDMI connection.",
+      "price_minor": 129900,
+      "currency": "USD",
+      "stock": 4,
+      "specs": {"processor": "Intel Core Ultra 7", "ram_gb": 64, "storage_gb": 2048, "screen_inches": 17.3, "width_mm": 397, "depth_mm": 267, "thickness_mm": 25, "capabilities": ["HDMI"]},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "northstar-fitted-bag": {
+      "id": "northstar-fitted-bag",
+      "type": "accessory",
+      "brand": "Northstar",
+      "model": "Fitted",
+      "name": "Northstar Fitted Laptop Bag",
+      "category": "Laptop Bags",
+      "description": "A slim bag with published laptop size limits.",
+      "price_minor": 4900,
+      "currency": "USD",
+      "stock": 8,
+      "specs": {"max_width_mm": 325, "max_depth_mm": 230, "max_thickness_mm": 20},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "northstar-relay-usbc": {
+      "id": "northstar-relay-usbc",
+      "type": "accessory",
+      "brand": "Northstar",
+      "model": "Relay USB-C",
+      "name": "Northstar Relay USB-C Hub",
+      "category": "USB Hubs",
+      "description": "A hub that requires a USB-C connection.",
+      "price_minor": 3900,
+      "currency": "USD",
+      "stock": 10,
+      "specs": {"required_capabilities": ["USB-C"]},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "northstar-relay-usba": {
+      "id": "northstar-relay-usba",
+      "type": "accessory",
+      "brand": "Northstar",
+      "model": "Relay USB-A",
+      "name": "Northstar Relay USB-A Hub",
+      "category": "USB Hubs",
+      "description": "A hub that requires a USB-A connection.",
+      "price_minor": 2900,
+      "currency": "USD",
+      "stock": 9,
+      "specs": {"required_capabilities": ["USB-A"]},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "northstar-unmeasured-bag": {
+      "id": "northstar-unmeasured-bag",
+      "type": "accessory",
+      "brand": "Northstar",
+      "model": "Unmeasured",
+      "name": "Northstar Unmeasured Laptop Bag",
+      "category": "Laptop Bags",
+      "description": "A bag without a published maximum laptop width.",
+      "price_minor": 4500,
+      "currency": "USD",
+      "stock": 5,
+      "specs": {"max_width_mm": null, "max_depth_mm": 280, "max_thickness_mm": 30},
+      "images": [],
+      "version": 1,
+      "published": true
+    }
+  },
+  "compatibility_rules": {
+    "synthetic-bag-fit": {
+      "category": "Laptop Bags",
+      "version": "fixture-fit-v1",
+      "checks": ["WIDTH", "DEPTH", "THICKNESS"],
+      "reason": "This laptop fits within the bag's supported dimensions."
+    },
+    "synthetic-hub-connection": {
+      "category": "USB Hubs",
+      "version": "fixture-connection-v1",
+      "checks": ["CAPABILITIES"],
+      "reason": "This laptop supports the hub's required connection."
+    }
+  },
+  "product_updates": {
+    "alder-without-published-width": {
+      "product_id": "dell-alder-14",
+      "version": 2,
+      "specs_patch": {"width_mm": null}
+    }
+  },
+  "purchase_evidence": {
+    "synthetic-alder-relay-purchases": {
+      "feature": "frequently_bought_together",
+      "approval_gate": ["OQ-004", "ARC-OQ-007"],
+      "laptop_id": "dell-alder-14",
+      "accessory_id": "northstar-relay-usba",
+      "approved": true,
+      "synthetic": true
+    }
+  },
+  "scenarios": {
+    "FAC-001": ["dell-alder-14", "hp-cove-15", "lenovo-vale-13"],
+    "FAC-002": ["dell-alder-14", "hp-cove-15", "lenovo-vale-13", "asus-summit-17"],
+    "FAC-003": [
+      "dell-alder-14", "asus-summit-17", "northstar-fitted-bag", "northstar-relay-usbc",
+      "northstar-relay-usba", "northstar-unmeasured-bag", "synthetic-bag-fit",
+      "synthetic-hub-connection", "alder-without-published-width"
+    ],
+    "FAC-004": ["dell-alder-14", "hp-cove-15", "northstar-relay-usba", "synthetic-hub-connection", "synthetic-alder-relay-purchases"]
+  }
+}
