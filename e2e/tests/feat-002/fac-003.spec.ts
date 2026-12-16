@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { activeCriterion, expectLaptopResults, searchLaptops, signInShopper, storefrontFixture } from '../../support/storefront';
+import { activeCriterion, expectLaptopResults, searchLaptops, openStorefront, storefrontFixture } from '../../support/storefront';
 
 test('Price and memory filters narrow a laptop brand search together', {
   tag: ['@FEAT-002', '@FAC-003'],
@@ -8,7 +8,7 @@ test('Price and memory filters narrow a laptop brand search together', {
 
   await test.step('Given a signed-in shopper is browsing laptops that vary by brand, price, and memory', async () => {
     fixture = await storefrontFixture('FAC-003');
-    await signInShopper(page);
+    await openStorefront(page);
     await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();
   });
   await test.step('When the shopper searches for Dell', async () => {

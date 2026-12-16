@@ -6,12 +6,12 @@ from hmac import compare_digest
 from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.access.service import is_secret, new_secret
 from api.cart.models import cart_item, checkout_quote
 from api.cart.schemas import CartBreakdown
 from api.cart.service import OFFER_POLICY_VERSION, cart_snapshot, lock_cart
 from api.catalog.service import lock_products
 from api.errors import ApiError
+from api.opaque import is_secret, new_secret
 
 
 class ReviewedQuote(CartBreakdown):

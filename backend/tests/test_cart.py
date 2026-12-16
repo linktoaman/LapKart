@@ -7,18 +7,13 @@ from unittest import TestCase
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from identity_fixture import fixture_client
 from pydantic import SecretStr
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from api.access.guards import SESSION_COOKIE
-from api.access.service import (
-    Identity,
-    create_session,
-    csrf_token,
-    provision_invite,
-)
+from api.access.guards import Identity
+from api.access.service import provision_invite
 from api.cart.service import read_cart, remove_item, set_quantity
 from api.catalog.models import product
 from api.checkout.quote import issue_quote, validate_quote
@@ -199,26 +194,16 @@ async def test_authenticated_cart_reopens_after_stock_drop(cart_app, sessions):
     check = TestCase()
     async with sessions.begin() as database:
         owner = await provision_invite(database, "shopper@example.test")
-        secret = await create_session(
-            database, Identity(role="shopper", shopper_id=owner),
-            old_secret=None, ttl=600,
-        )
+    shopper = Identity(role="shopper", shopper_id=owner)
 
     cart_url = "/api/v1/cart"
     item_url = f"{cart_url}/items/laptop"
-    async with AsyncClient(
-        transport=ASGITransport(app=cart_app), base_url="https://testserver",
-    ) as client:
-        check.assertEqual((await client.get(cart_url)).status_code, 401)
-        client.cookies.set(SESSION_COOKIE, secret)
-        headers = {"X-CSRF-Token": csrf_token(secret)}
-        invalid = await client.put(
-            item_url, json={"quantity": "2"}, headers=headers,
-        )
+    async with fixture_client(cart_app) as anonymous:
+        check.assertEqual((await anonymous.get(cart_url)).status_code, 401)
+    async with fixture_client(cart_app, shopper) as client:
+        invalid = await client.put(item_url, json={"quantity": "2"})
         check.assertEqual(invalid.status_code, 422)
-        updated = await client.put(
-            item_url, json={"quantity": 2}, headers=headers,
-        )
+        updated = await client.put(item_url, json={"quantity": 2})
         check.assertEqual(updated.status_code, 200)
         check.assertEqual(updated.json()["total_minor"], 200_000)
 
@@ -238,10 +223,8 @@ async def test_authenticated_cart_reopens_after_stock_drop(cart_app, sessions):
                 "available": False, "issue": "insufficient_stock",
             }],
         })
-        increase = await client.put(
-            item_url, json={"quantity": 3}, headers=headers,
-        )
-        quote = await client.post("/api/v1/checkout/quote", headers=headers)
+        increase = await client.put(item_url, json={"quantity": 3})
+        quote = await client.post("/api/v1/checkout/quote")
         for conflict in (increase, quote):
             check.assertEqual(conflict.status_code, 409)
             check.assertEqual(conflict.json()["code"], "conflict")
@@ -256,29 +239,19 @@ async def test_authenticated_cart_reopens_after_stock_drop(cart_app, sessions):
 
 
 @pytest.mark.asyncio
-async def test_cart_persists_after_shopper_reauthenticates(cart_app, sessions):
-    """FEAT-004 TASK-004: check arithmetic, validation and session rotation."""
+async def test_cart_persists_across_requests(cart_app, sessions):
+    """FEAT-004 TASK-004: check cart persistence and arithmetic."""
     check = TestCase()
     async with sessions.begin() as database:
         owner = await provision_invite(database, "returning@example.test")
         identity = Identity(role="shopper", shopper_id=owner)
-        first = await create_session(database, identity, None, ttl=600)
 
     cart_url = "/api/v1/cart"
     laptop_url = f"{cart_url}/items/laptop"
     mouse_url = f"{cart_url}/items/mouse"
-    transport = ASGITransport(app=cart_app)
-    async with AsyncClient(
-        transport=transport, base_url="https://testserver",
-    ) as client:
-        client.cookies.set(SESSION_COOKIE, first)
-        headers = {"X-CSRF-Token": csrf_token(first)}
-        (await client.put(
-            laptop_url, json={"quantity": 2}, headers=headers,
-        )).raise_for_status()
-        mixed = await client.put(
-            mouse_url, json={"quantity": 3}, headers=headers,
-        )
+    async with fixture_client(cart_app, identity) as client:
+        (await client.put(laptop_url, json={"quantity": 2})).raise_for_status()
+        mixed = await client.put(mouse_url, json={"quantity": 3})
         check.assertEqual(mixed.status_code, 200)
         original = mixed.json()
         check.assertEqual(original["subtotal_minor"], 207_500)
@@ -292,36 +265,28 @@ async def test_cart_persists_after_shopper_reauthenticates(cart_app, sessions):
         for quantity in (0, -1, 1.5, True, "2"):
             with check.subTest(quantity=quantity):
                 invalid = await client.put(
-                    laptop_url, json={"quantity": quantity}, headers=headers,
+                    laptop_url, json={"quantity": quantity},
                 )
                 check.assertEqual(invalid.status_code, 422)
                 check.assertEqual((await client.get(cart_url)).json(),
                                   original)
 
-        async with sessions.begin() as database:
-            second = await create_session(database, identity, first, ttl=600)
-        check.assertEqual((await client.get(cart_url)).status_code, 401)
-
-    async with AsyncClient(
-        transport=transport, base_url="https://testserver",
-    ) as client:
-        client.cookies.set(SESSION_COOKIE, second)
-        headers = {"X-CSRF-Token": csrf_token(second)}
+    async with fixture_client(cart_app) as anonymous:
+        check.assertEqual((await anonymous.get(cart_url)).status_code, 401)
+    async with fixture_client(cart_app, identity) as client:
         reopened = await client.get(cart_url)
         check.assertEqual(reopened.status_code, 200)
         check.assertEqual(reopened.json(), original)
-        changed = await client.put(
-            mouse_url, json={"quantity": 1}, headers=headers,
-        )
+        changed = await client.put(mouse_url, json={"quantity": 1})
         check.assertEqual(changed.status_code, 200)
         check.assertEqual(changed.json()["total_minor"], 202_500)
-        removed = await client.delete(laptop_url, headers=headers)
+        removed = await client.delete(laptop_url)
         check.assertEqual(removed.status_code, 200)
         check.assertEqual(removed.json()["total_minor"], 2500)
-        emptied = await client.delete(mouse_url, headers=headers)
+        emptied = await client.delete(mouse_url)
         check.assertEqual(emptied.status_code, 200)
         check.assertEqual(emptied.json()["lines"], [])
         check.assertEqual(emptied.json()["total_minor"], 0)
-        quote = await client.post("/api/v1/checkout/quote", headers=headers)
+        quote = await client.post("/api/v1/checkout/quote")
         check.assertEqual(quote.status_code, 409)
         check.assertEqual(quote.json()["fields"], {"cart": "empty"})

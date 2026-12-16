@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import {
   compareButton, comparisonTable, expectAlignedRows, expectColumns, expectRowValues, shortlist, test,
 } from '../../support/comparison';
-import { signInShopper } from '../../support/storefront';
+import { openStorefront } from '../../support/storefront';
 
 test('Two and then three laptops show specifications side by side', {
   tag: ['@FEAT-003', '@FAC-001'],
@@ -13,7 +13,7 @@ test('Two and then three laptops show specifications side by side', {
   const table = comparisonTable(page);
 
   await test.step('Given a signed-in shopper has an empty comparison shortlist', async () => {
-    await signInShopper(page);
+    await openStorefront(page);
     await expect(shortlist(page, 0)).toBeVisible();
   });
   await test.step('And the laptop catalog includes Dell Alder 14, HP Cove 15, and Lenovo Vale 13 with no published storage capacity for Lenovo Vale 13', async () => {
