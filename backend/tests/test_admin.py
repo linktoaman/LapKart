@@ -8,8 +8,8 @@ from unittest import TestCase
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from httpx import AsyncClient, Response
-from identity_fixture import fixture_client
+from httpx import AsyncClient
+from identity_fixture import fixture_client, seed_historical_order
 from PIL import Image
 from pydantic import SecretStr
 from sqlalchemy import select, text
@@ -17,8 +17,6 @@ from sqlalchemy import select, text
 from api.access.guards import Identity
 from api.access.service import provision_invite
 from api.admin.audit import admin_audit
-from api.cart.service import set_legacy_quantity
-from api.checkout.quote import issue_legacy_quote
 from api.config import Settings
 from api.db import Base
 from api.main import create_app
@@ -86,25 +84,15 @@ async def _create(admin: AsyncClient, kind: str = "accessory") -> dict:
     return response.json()
 
 
-async def _quote(app: FastAPI, shopper_id: str, quantity: int) -> dict:
+async def _seed_order(app: FastAPI, shopper_id: str, quantity: int) -> str:
     async with app.state.session_factory.begin() as database:
-        await set_legacy_quantity(database, shopper_id, "accessory", quantity)
-        quote = await issue_legacy_quote(database, shopper_id)
-    return {
-        "quote_reference": quote.quote_reference,
-        "fictional_details": {
-            "customer_name": "Avery Example", "street": "42 Fictional Lane",
-            "city": "Sample City", "postal_code": "00000",
-        },
-        "simulated_outcome": "success",
-    }
-
-
-async def _place(shopper: AsyncClient, payload: dict) -> Response:
-    return await shopper.post(
-        f"{_API}/checkout/orders", json=payload,
-        headers={"Idempotency-Key": "admin-regression-checkout"},
-    )
+        return await seed_historical_order(
+            database, shopper_id, "accessory", quantity, {
+                "customer_name": "Avery Example",
+                "street": "42 Fictional Lane",
+                "city": "Sample City", "postal_code": "00000",
+            },
+        )
 
 
 async def _get(client: AsyncClient, path: str, **kwargs) -> dict | list:
@@ -142,9 +130,7 @@ async def test_storefront_edits_and_unpublish_preserve_receipt(
         )
         _CHECK.assertEqual([item["id"] for item in catalog["items"]], [kind])
 
-    placed = await _place(shopper, await _quote(app, shopper_id, 2))
-    _CHECK.assertEqual(placed.status_code, 201, placed.text)
-    order_id = placed.json()["order_id"]
+    order_id = await _seed_order(app, shopper_id, 2)
     order_path = f"{_ORDERS}/{order_id}"
     receipt = await _get(shopper, order_path)
     _CHECK.assertEqual(receipt["final_total_minor"], 5000)
@@ -235,8 +221,7 @@ async def test_status_transitions_and_audit_propagate_atomically(
     """FEAT-006/TASK-003/AC-003: reopen tracking with a stable receipt."""
     admin, shopper = clients
     await _create(admin)
-    placed = await _place(shopper, await _quote(app, shopper_id, 1))
-    order_id = placed.raise_for_status().json()["order_id"]
+    order_id = await _seed_order(app, shopper_id, 1)
     detail = f"{_ADMIN}/orders/{order_id}"
     status_path = f"{detail}/status"
     tracking = f"{_ORDERS}/{order_id}"
