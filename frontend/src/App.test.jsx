@@ -827,28 +827,30 @@ test('returns focus on cancel and moves it to pending, error, or conflict UI on 
   expect(document.activeElement).toBe(stock.form);
 });
 
-/** dea542aea3fa4e83a13d1caf717ad578 TASK-002 AC-002: Reason validation, stale review, and history. */
+/** FEAT-006/TASK-002/AC-002: Review stale status without rendering correction history. */
 test('requires an operational reason and keeps the correction draft through stale status review', async () => {
   const orderPath = '/api/v1/admin/orders/pilot-order';
   const order = {
-    id: 'pilot-order', status: 'Placed', status_version: 1, currency: 'USD',
-    final_total_minor: 49900, subtotal_minor: 49900, discount_minor: 0,
-    fictional_details: {}, lines: [], correction_history: [],
+    id: 'pilot-order', status: 'Placed', currency: 'USD', final_total_minor: 49900, lines: [],
   };
   const reason = 'Corrected a simulated scan';
   let current = order;
+  let revision = 1;
+  const versioned = () => Response.json(current, {
+    headers: { 'X-Order-Status-Version': String(revision) },
+  });
   fetchAdmin.mockImplementation(async (path, { method, body }) => {
-    if (path === orderPath) return Response.json(current);
+    if (path === orderPath) return versioned();
     if (path === `${orderPath}/status` && method === 'PATCH') {
       const values = JSON.parse(body);
       if (values.expected_status_version !== 2) {
-        current = { ...order, status: 'Packed', status_version: 2 };
+        current = { ...order, status: 'Packed' };
+        revision = 2;
         return Response.json({ code: 'stale_order_status' }, { status: 409 });
       }
-      return Response.json({ ...current, status: 'Delivered', status_version: 3, correction_history: [{
-        id: 'event', old_status: 'Packed', new_status: 'Delivered', reason,
-        actor: 'staff', occurred_at: '2026-01-01T00:00:00Z',
-      }] });
+      current = { ...current, status: 'Delivered' };
+      revision = 3;
+      return versioned();
     }
     return Response.json([], { status: 404 });
   });
@@ -886,6 +888,6 @@ test('requires an operational reason and keeps the correction draft through stal
     target_status: 'Delivered', mode: 'correction', reason,
   });
   expect(document.querySelector('#current-status-title').textContent).toContain('Delivered');
-  expect(document.querySelector('[aria-labelledby="correction-history-title"]').textContent)
-    .toContain(reason);
+  expect(document.querySelector('main').textContent).toContain('Correction recorded.');
+  expect(document.querySelector('main').textContent).not.toContain('Recorded corrections');
 });

@@ -11,7 +11,8 @@ const productId = 'sleeve';
 const orderId = 'saved-order';
 const adminProducts = '/api/v1/admin/products';
 const adminProduct = `${adminProducts}/${productId}`;
-const adminOrder = `/api/v1/admin/orders/${orderId}`;
+const adminOrders = '/api/v1/admin/orders';
+const adminOrder = `${adminOrders}/${orderId}`;
 const statusPath = `${adminOrder}/status`;
 const credential = 's'.repeat(43);
 const trackingApi = `/api/v1/orders/${orderId}/tracking`;
@@ -40,7 +41,22 @@ let listing;
 let receipt;
 let revision;
 let writes;
-let corrections;
+let unexpectedOrderFields;
+
+function publicOrder() {
+  const { id, status, currency, final_total_minor: total, lines } = receipt;
+  return {
+    id, status, currency, final_total_minor: total,
+    lines: lines.map(({ product_id: product, name, quantity }) => ({
+      product_id: product, name, quantity,
+    })),
+    ...unexpectedOrderFields,
+  };
+}
+
+function versionedOrder() {
+  return Response.json(publicOrder(), { headers: { 'X-Order-Status-Version': String(revision) } });
+}
 
 function mockFetch(path, { method, body, headers }) {
   if (path === adminProducts && method === 'GET') return Response.json([listing]);
@@ -49,9 +65,8 @@ function mockFetch(path, { method, body, headers }) {
       laptop: [], accessory: [{ name: 'max_screen_inches', kind: 'measurement', min: 0 }],
     });
   }
-  if (path === adminOrder) {
-    return Response.json({ ...receipt, status_version: revision, correction_history: corrections });
-  }
+  if (path === adminOrders) return Response.json([publicOrder()]);
+  if (path === adminOrder) return versionedOrder();
   if (method === 'PATCH' && (path === adminProduct || path === statusPath)) {
     const values = JSON.parse(body);
     writes.push({ path, values });
@@ -64,15 +79,9 @@ function mockFetch(path, { method, body, headers }) {
     if (values.expected_status !== receipt.status || values.expected_status_version !== revision) {
       return Response.json({ code: 'stale_order_status' }, { status: 409 });
     }
-    if (values.mode === 'correction') {
-      corrections = [...corrections, {
-        id: 'fix', actor: 'fixture-staff', occurred_at: '2026-01-01T01:00:00Z',
-        reason: values.reason, old_status: receipt.status, new_status: values.target_status,
-      }];
-    }
     receipt = { ...receipt, status: values.target_status };
     revision += 1;
-    return Response.json({ ...receipt, status_version: revision, correction_history: corrections });
+    return versionedOrder();
   }
   if (path === `/api/v1/products/${productId}`) return Response.json(listing);
   if (path === trackingApi && headers.get('X-Tracking-Credential') === credential) {
@@ -104,7 +113,7 @@ beforeEach(async () => {
   receipt = initialReceipt;
   revision = 1;
   writes = [];
-  corrections = [];
+  unexpectedOrderFields = {};
   jest.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => mockFetch(...args));
 });
 
@@ -158,7 +167,7 @@ function purchase() {
   ));
 }
 
-/** FEAT-006/TASK-003/AC-003: staff edits reach the storefront, not the saved receipt. */
+/** FEAT-006/TASK-002/AC-002: the anonymous editor updates listings, not private receipts. */
 test('shows new spec, price and stock while keeping the shopper purchase total', async () => {
   await open(orderPath);
   const savedPurchase = purchase();
@@ -195,7 +204,45 @@ test('shows new spec, price and stock while keeping the shopper purchase total',
   expect(purchase()).toEqual(savedPurchase);
 });
 
-/** FEAT-006/TASK-003/AC-003: review stale status and reopen tracking with frozen totals. */
+/** FEAT-006/TASK-002/AC-002: fresh retailer routes show only public order summaries. */
+test('shows a public dashboard and order summary without using sign-in or tracking', async () => {
+  unexpectedOrderFields = {
+    fictional_details: initialReceipt.fictional_details,
+    correction_history: [{ actor: 'Private operator', reason: 'Private audit reason' }],
+    tracking_link: orderPath,
+  };
+  await open('/admin');
+  const dashboard = document.querySelector('main');
+  const orders = dashboard.querySelector('[aria-labelledby="admin-orders-title"]');
+  const ordersText = orders.textContent;
+  expect(ordersText).toContain('Placed · $50.00');
+  expect(dashboard.textContent).not.toMatch(/analytics|sales revenue/i);
+  expect(dashboard.querySelector('[aria-labelledby="admin-catalog-title"]').textContent)
+    .toContain('$25.00');
+  expect(dashboard.querySelector(`a[href="/admin/orders/${orderId}"]`)).not.toBeNull();
+
+  await open(`/admin/orders/${orderId}`);
+  const main = document.querySelector('main');
+  const summary = main.querySelector('[aria-label="Order summary"]');
+  expect(summary.textContent).toContain('Original SleeveQuantity: 2');
+  expect(summary.textContent).toContain('Total: $50.00');
+  const privateDetails = [
+    'Avery Example', '42 Imaginary Lane', 'Private operator', 'Private audit reason',
+    'Recorded corrections', 'Fictional delivery address', '$25.00',
+  ];
+  for (const detail of privateDetails) {
+    expect(ordersText).not.toContain(detail);
+    expect(main.textContent).not.toContain(detail);
+  }
+  expect(main.querySelector('a[href^="/orders/"]')).toBeNull();
+  expect(fetch.mock.calls.filter(([path]) => path.startsWith('/api/v1/admin/'))
+    .every(([, { headers }]) => (
+      !headers.has('X-Tracking-Credential') && !headers.has('X-CSRF-Token')
+    ))).toBe(true);
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain(trackingApi);
+});
+
+/** FEAT-006/TASK-002/AC-002: stale edits retain the draft; tracking uses its separate link. */
 test('keeps a stale correction draft and shows the committed status to the shopper', async () => {
   await open(orderPath);
   const savedPurchase = purchase();
@@ -236,10 +283,34 @@ test('keeps a stale correction draft and shows the committed status to the shopp
   ]);
   expect(button('Mark as Delivered')).toBeUndefined();
   expect(document.querySelector('main').textContent).toContain('No further forward steps');
-  expect(document.querySelector('main').textContent).toContain(reason);
+  expect(document.querySelector('main').textContent).toContain('Correction recorded.');
+  expect(field('reason').value).toBe('');
 
   await open(orderPath);
   expect(document.querySelector('[aria-current="step"] strong').textContent).toBe('Delivered');
   expect(document.querySelector('main').textContent).not.toContain(reason);
   expect(purchase()).toEqual(savedPurchase);
+});
+
+/** FEAT-006/TASK-002/AC-002: only a transient refresh failure keeps the order draft retryable. */
+test('keeps the draft during refresh failure and shows recovery when the order is gone', async () => {
+  await open(`/admin/orders/${orderId}`);
+  await change('target', 'Delivered');
+  await change('reason', reason);
+  revision += 1;
+  await click('Record correction');
+
+  fetch.mockResolvedValueOnce(Response.json({ code: 'unavailable' }, { status: 503 }));
+  await click('Refresh order');
+  const main = document.querySelector('main');
+  expect(main.textContent).toContain('Could not refresh the order. Try again.');
+  expect(field('target').value).toBe('Delivered');
+  expect(field('reason').value).toBe(reason);
+
+  fetch.mockResolvedValueOnce(Response.json({ code: 'not_found' }, { status: 404 }));
+  await click('Refresh order');
+  expect(main.textContent).toContain('This simulated order is unavailable.');
+  expect(main.querySelector('a[href="/admin"]').textContent).toBe('Back to dashboard');
+  expect(button('Refresh order')).toBeUndefined();
+  expect(button('Record correction')).toBeUndefined();
 });

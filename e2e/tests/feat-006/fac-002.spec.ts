@@ -1,17 +1,17 @@
 import { expect } from '@playwright/test';
-import { button, expectReceipt, openShopperOrder, signInStaff, test } from '../../support/admin-operations';
+import { button, expectReceipt, openRetailerDashboard, openShopperOrder, test } from '../../support/admin-operations';
 import { money } from '../../support/order-tracking';
 
-test('Staff correct invalid values and remove a listing without changing a receipt', {
+test('An anonymous visitor corrects listing values without changing a shopper receipt', {
   tag: ['@FEAT-006', '@FAC-002'],
-}, async ({ admin, page, staffPage }) => {
+}, async ({ admin, page, retailerPage }) => {
   test.setTimeout(60_000);
   const hub = admin.record('products', 'cedar-travel-hub');
   const sleeve = admin.record('products', 'cedar-sleeve');
   const laptop = admin.record('products', 'cedar-studio-laptop');
   const order = admin.record('orders', 'ceda6000000040008000000000000001');
-  const price = staffPage.getByLabel('Price (minor units)', { exact: true });
-  const stock = staffPage.getByLabel('Stock quantity', { exact: true });
+  const price = retailerPage.getByLabel('Price (minor units)', { exact: true });
+  const stock = retailerPage.getByLabel('Stock quantity', { exact: true });
   const results = page.getByRole('region', { name: 'Results', exact: true });
   const search = `/accessories?${new URLSearchParams({ q: hub.name })}`;
   const hubResult = results.getByRole('link', { name: `View details for ${hub.name}`, exact: true });
@@ -24,8 +24,7 @@ test('Staff correct invalid values and remove a listing without changing a recei
   }
 
   await test.step("Given a shopper's saved receipt lists two Cedar Travel Hubs at $25.00 each and one Cedar Sleeve at $35.00 for a total of $85.00", async () => {
-    await admin.signInShopper(page);
-    await openShopperOrder(page, order);
+    await openShopperOrder(page, admin.trackingLink(order));
     await expectReceipt(page, order);
   });
   await test.step('And the Cedar Travel Hub appears in accessory browsing, search, and compatible recommendations for the Cedar Studio Laptop', async () => {
@@ -39,12 +38,12 @@ test('Staff correct invalid values and remove a listing without changing a recei
     await page.goto(`/products/${laptop.id}`);
     await expect(hubRecommendation).toBeVisible();
   });
-  await test.step('When an authorized staff member tries to save a negative price and negative stock for the hub', async () => {
-    await signInStaff(staffPage);
-    await staffPage.getByRole('link', { name: `Edit ${hub.name}`, exact: true }).click();
+  await test.step('When an anonymous retailer visitor tries to save a negative price and negative stock for the hub', async () => {
+    await openRetailerDashboard(retailerPage);
+    await retailerPage.getByRole('link', { name: `Edit ${hub.name}`, exact: true }).click();
     await price.fill('-100');
     await stock.fill('-1');
-    await button(staffPage, 'Save changes').click();
+    await button(retailerPage, 'Save changes').click();
   });
   await test.step('Then the price and stock fields each explain that negative values are not allowed', async () => {
     for (const field of [price, stock]) {
@@ -53,29 +52,29 @@ test('Staff correct invalid values and remove a listing without changing a recei
     }
   });
   await test.step('And the invalid values are not saved', async () => {
-    await staffPage.reload();
+    await retailerPage.reload();
     await expect(price).toHaveValue(String(hub.price_minor));
     await expect(stock).toHaveValue(String(hub.stock));
     await openHub();
     await expect(page.getByText(money(hub.price_minor, hub.currency), { exact: true })).toBeVisible();
     await expect(page.getByText(`In stock · ${hub.stock} available`, { exact: true })).toBeVisible();
   });
-  await test.step('When the staff member saves the hub at $28.00 with 3 in stock', async () => {
+  await test.step('When the retailer visitor saves the hub at $28.00 with 3 in stock', async () => {
     await price.fill('2800');
     await stock.fill('3');
-    await button(staffPage, 'Save changes').click();
-    await expect(staffPage.getByText('Listing saved.', { exact: true })).toBeVisible();
+    await button(retailerPage, 'Save changes').click();
+    await expect(retailerPage.getByText('Listing saved.', { exact: true })).toBeVisible();
   });
   await test.step('Then shoppers can see the new price and stock', async () => {
     await page.reload();
     await expect(page.getByText('$28.00', { exact: true })).toBeVisible();
     await expect(page.getByText('In stock · 3 available', { exact: true })).toBeVisible();
   });
-  await test.step('When the staff member confirms unpublishing the hub', async () => {
-    await button(staffPage, 'Unpublish').click();
-    await staffPage.getByRole('dialog', { name: `Unpublish ${hub.name}?`, exact: true })
+  await test.step('When the retailer visitor confirms unpublishing the hub', async () => {
+    await button(retailerPage, 'Unpublish').click();
+    await retailerPage.getByRole('dialog', { name: `Unpublish ${hub.name}?`, exact: true })
       .getByRole('button', { name: 'Confirm unpublish', exact: true }).click();
-    await expect(staffPage.getByText('Listing unpublished. Simulated order history was preserved.', { exact: true })).toBeVisible();
+    await expect(retailerPage.getByText('Listing unpublished. Simulated order history was preserved.', { exact: true })).toBeVisible();
   });
   await test.step('Then the hub no longer appears in accessory browsing, search, or compatible recommendations for the Cedar Studio Laptop', async () => {
     await page.goto('/accessories');
@@ -93,7 +92,7 @@ test('Staff correct invalid values and remove a listing without changing a recei
     await expect(hubRecommendation).toHaveCount(0);
   });
   await test.step("And the shopper's saved receipt still shows the original items, quantities, prices, and $85.00 total", async () => {
-    await openShopperOrder(page, order);
+    await openShopperOrder(page, admin.trackingLink(order));
     await expectReceipt(page, order);
   });
 });
