@@ -1,7 +1,9 @@
-import { expect, type APIResponse, type Response } from '@playwright/test';
+import { expect, type Request } from '@playwright/test';
 import { expectPlaced, expectReviewedDetails, expectReviewedLine, orderPath, reviewCart, submitOrder, test } from '../../support/checkout';
 
-test('A simulated decline is retryable and a repeated success does not place a second order', {
+test.use({ trace: 'off', screenshot: 'off', video: 'off' });
+
+test('An anonymous decline is retryable and an uncertain success can be replayed', {
   tag: ['@FEAT-004', '@FAC-003'],
 }, async ({ page, checkout }) => {
   const notebook = checkout.product('juniper-notebook');
@@ -9,18 +11,17 @@ test('A simulated decline is retryable and a repeated success does not place a s
   const details = checkout.details();
   const initialStock = { [notebook.id]: notebook.stock, [sleeve.id]: sleeve.stock };
   const remainingStock = { [notebook.id]: notebook.stock - 1, [sleeve.id]: sleeve.stock - 2 };
-  let successful: Response;
-  let repeated: APIResponse;
-  let receipt: Awaited<ReturnType<typeof expectPlaced>>;
+  let declined: Request;
+  let original: Request;
+  let confirmation: unknown;
 
-  await test.step('Given a signed-in shopper has reviewed one Juniper Notebook and two Juniper Sleeves with fictional delivery details', async () => {
-    await checkout.seed('mixed-cart');
-    await checkout.signIn(page);
-    await page.goto('/cart');
+  await test.step('Given an anonymous shopper has reviewed one Juniper Notebook and two Juniper Sleeves with fictional delivery details', async () => {
+    await checkout.seed();
+    await checkout.openCart(page, 'mixed-cart');
     await reviewCart(page, details);
   });
   await test.step('When the shopper submits the order with a simulated decline', async () => {
-    await submitOrder(page, checkout.outcome('simulated-decline'));
+    declined = (await submitOrder(page, checkout.outcome('simulated-decline'))).request();
   });
   await test.step('Then the shopper sees the decline and retains the reviewed items and fictional details', async () => {
     await expect(page.getByText(/The simulated payment was declined/)).toBeVisible();
@@ -31,31 +32,37 @@ test('A simulated decline is retryable and a repeated success does not place a s
   await test.step("And no order is created and neither product's stock changes", async () => {
     expect(await checkout.snapshot()).toMatchObject({ stock: initialStock, orders: [] });
   });
-  await test.step('When the shopper retries with a simulated success without rebuilding the cart', async () => {
-    successful = await submitOrder(page, checkout.outcome('simulated-success'));
+  await test.step('When the shopper retries successfully but the committed response is lost', async () => {
+    await page.route(`**${orderPath}`, async (route) => {
+      original = route.request();
+      const response = await route.fetch();
+      if (!response.ok()) throw new Error(`Expected committed placement (${response.status()})`);
+      confirmation = await response.json();
+      await route.abort();
+    }, { times: 1 });
+    await page.getByRole('radio', { name: 'Successful', exact: true }).check();
+    await page.getByRole('button', { name: 'Place simulated order', exact: true }).click();
+    await expect(page.getByText(/could not confirm whether the order was placed/)).toBeVisible();
+    expect(await original.headerValue('idempotency-key')).not.toBe(await declined.headerValue('idempotency-key'));
+    expect(await original.headerValue('origin')).toBe(new URL(page.url()).origin);
+    expect(await original.headerValue('x-csrf-token')).toBeNull();
+    await expectReviewedDetails(page, details);
+    await expectReviewedLine(page, sleeve, '2 × $40.00', '$80.00');
+    expect(await checkout.snapshot()).toMatchObject({ stock: remainingStock, orders: [{ status: 'Placed' }] });
   });
-  await test.step('Then the shopper receives a confirmation with status Placed', async () => {
-    receipt = await expectPlaced(page, successful);
-  });
-  await test.step('And stock decreases by one notebook and two sleeves', async () => {
-    expect((await checkout.snapshot()).stock).toEqual(remainingStock);
-  });
-  await test.step('When the same successful submission is repeated', async () => {
-    const original = successful.request();
-    const key = await original.headerValue('idempotency-key');
-    const csrf = await original.headerValue('x-csrf-token');
-    expect(key).toBeTruthy();
-    expect(csrf).toBeTruthy();
-    repeated = await page.request.post(orderPath, {
-      headers: { 'Idempotency-Key': key!, 'X-CSRF-Token': csrf!, 'Content-Type': 'application/json' },
-      data: original.postData()!,
-    });
-  });
-  await test.step('Then the original Placed order is returned and stock does not decrease again', async () => {
-    await expect(repeated).toBeOK();
-    expect(await repeated.json()).toEqual(receipt);
+  await test.step('Then the browser replays the original request and receives the same confirmation', async () => {
+    const [replayed] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === orderPath
+        && response.request().method() === 'POST'),
+      page.getByRole('button', { name: 'Check order status', exact: true }).click(),
+    ]);
+    const retry = replayed.request();
+    expect(await retry.headerValue('idempotency-key')).toBe(await original.headerValue('idempotency-key'));
+    expect(retry.postData()).toBe(original.postData());
+    const orderId = await expectPlaced(page, replayed);
+    expect(JSON.stringify(await replayed.json()) === JSON.stringify(confirmation)).toBe(true);
     expect(await checkout.snapshot()).toMatchObject({
-      stock: remainingStock, orders: [{ id: receipt.order_id, status: 'Placed' }],
+      stock: remainingStock, orders: [{ id: orderId, status: 'Placed' }],
     });
   });
 });

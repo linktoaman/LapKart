@@ -69,7 +69,10 @@ beforeEach(async () => {
         return Response.json({ ...cart, quote_reference: 'reviewed-quote' });
       case 'POST /api/v1/checkout/orders':
         placed = true;
-        return Response.json({ status: 'Placed', order_id: orderId }, { status: 201 });
+        return Response.json({
+          status: 'Placed', order_id: orderId, receipt: cart, fictional_details: delivery,
+          tracking_link: `/orders/${orderId}#credential=${'s'.repeat(43)}`,
+        }, { status: 201 });
       case `GET ${ordersPath}`: return Response.json([newerOrder, { ...summary, status }]);
       case `GET ${detailPath}`:
         if (placed) {
@@ -135,7 +138,7 @@ test('keeps purchase details while tracking advances and is corrected', async ()
   await click('main button', 'Place simulated order');
   expect(document.querySelector('main h1').textContent).toBe('Simulated order placed');
   expect(document.querySelector('main').textContent).toContain('Current status: Placed');
-  expect(document.querySelector('main a[href="/orders/saved-order"]')).not.toBeNull();
+  expect(fetch).not.toHaveBeenCalledWith(detailPath, expect.anything());
   const purchase = receiptSections();
   expect(purchase[0]).toContain('Original Mouse');
   expect(purchase[0]).toContain('2 × $25.00');
@@ -166,8 +169,9 @@ test.each(['', '/confirmation'])(
   async (suffix) => {
     await open(`/orders/${orderId}${suffix}`);
     const unavailable = document.querySelector('main section').textContent;
-    expect(unavailable).toContain('Order not found.');
-    expect(document.querySelector('main a[href="/orders"]').textContent).toBe('Back to my orders');
+    expect(unavailable).toContain(suffix ? 'Confirmation is only available' : 'Order not found.');
+    expect(document.querySelector(suffix ? 'main a[href="/catalog"]' : 'main a[href="/orders"]')
+      .textContent).toBe(suffix ? 'Back to catalog' : 'Back to my orders');
     expect(document.querySelector('main [aria-label="Purchased items"]')).toBeNull();
     expect(unavailable).not.toContain('Current status:');
 

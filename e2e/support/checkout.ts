@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test as base, type Page, type Response } from '@playwright/test';
-import { receiveShopperLink, requestShopperLink } from './pilot-access';
 
 type Product = { id: string; name: string; stock: number; price_minor: number };
 type Outcome = 'success' | 'decline';
@@ -18,15 +17,14 @@ type Snapshot = {
 };
 type Seed = {
   scenarios: Record<string, string[]>;
-  invites: Record<string, { email: string }>;
   products: Record<string, Product>;
-  carts: Record<string, { shopper_id: string }>;
+  carts: Record<string, { items: { product_id: string; quantity: number }[] }>;
   fictional_details: Record<string, Details>;
   payment_simulations: Record<string, { simulated_outcome: Outcome }>;
 };
 type Checkout = {
-  seed: (...carts: string[]) => Promise<void>;
-  signIn: (page: Page, shopper?: string) => Promise<void>;
+  seed: () => Promise<void>;
+  openCart: (page: Page, id: string) => Promise<void>;
   product: (id: string) => Product;
   details: (id?: string) => Details;
   outcome: (id: string) => Outcome;
@@ -69,18 +67,27 @@ export const test = base.extend<{ checkout: Checkout }>({
 
     try {
       await use({
-        seed: async (...carts) => {
-          for (const cart of carts) record(seed.carts, cart);
-          await database('seed', ...carts);
+        seed: async () => {
+          await database('seed');
           seeded = true;
         },
-        signIn: async (page, shopper = 'checkout-shopper-one') => {
-          const { email } = record(seed.invites, shopper);
-          await page.goto('/sign-in');
-          const previous = await requestShopperLink(page, email);
-          await page.goto(await receiveShopperLink(page, email, previous));
-          await page.getByRole('button', { name: 'Continue', exact: true }).click();
-          await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+        openCart: async (page, id) => {
+          const { items } = record(seed.carts, id);
+          await page.goto('/cart');
+          await expect(page.getByText('Your cart is empty.', { exact: true })).toBeVisible();
+          if (!items.length) return;
+
+          await page.evaluate(async (lines) => {
+            for (const { product_id: productId, quantity } of lines) {
+              const response = await fetch(`/api/v1/cart/items/${encodeURIComponent(productId)}`, {
+                method: 'PUT', mode: 'same-origin', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ quantity }),
+              });
+              if (!response.ok) throw new Error(`Cart fixture write failed (${response.status})`);
+            }
+          }, items);
+          await page.reload();
+          await expect(continueToCheckout(page)).toBeVisible();
         },
         product: (id) => record(seed.products, id),
         details: (id = 'first-shopper-delivery') => record(seed.fictional_details, id),
@@ -152,9 +159,11 @@ export async function submitOrder(page: Page, outcome: Outcome): Promise<Respons
 
 export async function expectPlaced(page: Page, response: Response) {
   expect(response.ok()).toBe(true);
-  const receipt = await response.json();
-  expect(receipt).toMatchObject({ status: 'Placed', order_id: expect.any(String) });
+  const { status, order_id: orderId } = await response.json();
+  expect(status).toBe('Placed');
+  expect(typeof orderId).toBe('string');
   await expect(page.getByRole('heading', { name: 'Simulated order placed', exact: true })).toBeVisible();
-  await expect(page.getByText(`Order ID: ${receipt.order_id}`, { exact: true })).toBeVisible();
-  return receipt as { status: 'Placed'; order_id: string };
+  await expect(page.getByText(`Order ID: ${orderId}`, { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(`/orders/${orderId}/confirmation`);
+  return orderId as string;
 }

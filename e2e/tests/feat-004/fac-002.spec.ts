@@ -8,10 +8,9 @@ test('Required fictional details lead to a complete review without payment crede
   const credentialLabel = /cardholder|card number|card security|expiration|expiry|cvv|cvc|bank account|payment credentials/i;
   const labels = Object.entries(detailLabels) as [keyof typeof detailLabels, string][];
 
-  await test.step('Given a signed-in shopper has one Juniper Notebook and two Juniper Sleeves in the cart', async () => {
-    await checkout.seed('mixed-cart');
-    await checkout.signIn(page);
-    await page.goto('/cart');
+  await test.step('Given an anonymous shopper has one Juniper Notebook and two Juniper Sleeves in the cart', async () => {
+    await checkout.seed();
+    await checkout.openCart(page, 'mixed-cart');
   });
   await test.step('When the shopper submits the delivery form without a name, street, city, or postal code', async () => {
     await continueToCheckout(page).click();

@@ -9,6 +9,7 @@ import { CheckoutProgress } from './Checkout.jsx';
 const notices = {
   declined: 'The simulated payment was declined. Your cart and fictional details were kept. Choose Successful and try again.',
   uncertain: 'We could not confirm whether the order was placed. Check order status to safely retry the same submission.',
+  cart_unavailable: 'This browser cart is no longer available. We cannot confirm whether the order was placed without the original cart.',
   cart_changed: 'The cart changed since it was reviewed. Check stock and quantities, then review the new total before placing an order.',
   key_conflict: 'This submission key was already used for a different request. Start a fresh review before placing an order.',
   order_rejected: 'The order could not be submitted. Return to fictional details and review again.',

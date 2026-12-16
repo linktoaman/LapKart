@@ -4,16 +4,17 @@ import { cartLine, expectPlaced, expectReviewedLine, expectTotal, reviewCart, sa
 const tags = { tag: ['@FEAT-004', '@FAC-004'] };
 const reviewAgain = /check stock and quantities, then review the new total/i;
 
+test.use({ trace: 'off', screenshot: 'off', video: 'off' });
+
 test('A stock change after review rejects the whole mixed order', tags, async ({ page, checkout }) => {
   const notebook = checkout.product('juniper-notebook');
   const sleeve = checkout.product('juniper-sleeve');
   const details = checkout.details();
   let stockAfterChange: Record<string, number>;
 
-  await test.step('Given a signed-in shopper has reviewed one Juniper Notebook and two Juniper Sleeves with fictional delivery details', async () => {
-    await checkout.seed('mixed-cart');
-    await checkout.signIn(page);
-    await page.goto('/cart');
+  await test.step('Given an anonymous shopper has reviewed one Juniper Notebook and two Juniper Sleeves with fictional delivery details', async () => {
+    await checkout.seed();
+    await checkout.openCart(page, 'mixed-cart');
     await reviewCart(page, details);
   });
   await test.step('And the available sleeve stock drops to one after the review', async () => {
@@ -48,10 +49,9 @@ test('A price change requires a fresh review before placement', tags, async ({ p
   const sleeve = checkout.product('juniper-sleeve');
   const details = checkout.details();
 
-  await test.step('Given a signed-in shopper has reviewed one Juniper Notebook and two Juniper Sleeves for $880.00 with fictional delivery details', async () => {
-    await checkout.seed('mixed-cart');
-    await checkout.signIn(page);
-    await page.goto('/cart');
+  await test.step('Given an anonymous shopper has reviewed one Juniper Notebook and two Juniper Sleeves for $880.00 with fictional delivery details', async () => {
+    await checkout.seed();
+    await checkout.openCart(page, 'mixed-cart');
     await reviewCart(page, details);
     await expectTotal(page, '$880.00');
   });
@@ -87,16 +87,14 @@ test('Two shoppers cannot both buy the last unit', tags, async ({ browser, page,
     let orderId: string;
 
     await test.step('Given only one Juniper Travel Hub is in stock', async () => {
-      await checkout.seed('last-unit-first-cart', 'last-unit-second-cart');
+      await checkout.seed();
       expect((await checkout.snapshot()).stock[hub.id]).toBe(1);
     });
-    await test.step('And two signed-in shoppers have each reviewed a separate cart containing one hub with fictional delivery details', async () => {
-      await checkout.signIn(page);
-      await page.goto('/cart');
+    await test.step('And two independent browser contexts have each reviewed a cart containing one hub with fictional delivery details', async () => {
+      await checkout.openCart(page, 'last-unit-first-cart');
       await reviewCart(page, checkout.details());
       await expectReviewedLine(page, hub, '1 × $25.00', '$25.00');
-      await checkout.signIn(otherPage, 'checkout-shopper-two');
-      await otherPage.goto('/cart');
+      await checkout.openCart(otherPage, 'last-unit-second-cart');
       await reviewCart(otherPage, checkout.details('second-shopper-delivery'));
       await expectReviewedLine(otherPage, hub, '1 × $25.00', '$25.00');
     });
@@ -107,7 +105,7 @@ test('Two shoppers cannot both buy the last unit', tags, async ({ browser, page,
       const successful = responses.map((response, index) => ({ response, index })).filter(({ response }) => response.ok());
       expect(successful).toHaveLength(1);
       const [{ response, index }] = successful;
-      orderId = (await expectPlaced(shoppers[index], response)).order_id;
+      orderId = await expectPlaced(shoppers[index], response);
       const otherIndex = 1 - index;
       expect(responses[otherIndex].status()).toBe(409);
       const loser = shoppers[otherIndex];
