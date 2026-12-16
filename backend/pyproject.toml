@@ -12,6 +12,7 @@ dependencies = [
     "anyio>=4.0,<5",
     "cryptography>=46",
     "fastapi>=0.121,<1",
+    "pillow>=12.2,<13",
     "psycopg[binary]>=3.2,<4",
     "pydantic-settings>=2.7,<3",
     "python-multipart>=0.0.22,<1",

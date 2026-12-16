@@ -116,7 +116,7 @@ function ShellLayout({ links, role, onSignOut, signingOut, mainRef, children }) 
           <Brand to={links[0]?.to ?? '/'} />
           <nav className="primary-nav" aria-label="Primary navigation">
             {links.map(({ to, label }) => (
-              <NavLink key={to} to={to} end>{label}</NavLink>
+              <NavLink key={to} to={to} end={role !== 'admin'}>{label}</NavLink>
             ))}
             {role === 'shopper' && <CompareLink />}
             {role === 'shopper' && <CartLink />}

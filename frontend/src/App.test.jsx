@@ -16,6 +16,7 @@ let fetchHealth;
 let fetchAccess;
 let fetchCatalog;
 let fetchCommerce;
+let fetchAdmin;
 let session;
 let originalNavigator;
 const originalFormData = globalThis.FormData;
@@ -35,6 +36,7 @@ beforeEach(async () => {
   fetchHealth = jest.fn(async () => Response.json({ status: 'ok' }));
   fetchCatalog = jest.fn(async () => Response.json(emptyHome));
   fetchCommerce = jest.fn(async () => Response.json({ lines: [] }));
+  fetchAdmin = jest.fn(async () => Response.json([]));
   fetchAccess = jest.fn(async (path) => {
     if (path === sessionPath) {
       return Response.json(session);
@@ -52,6 +54,9 @@ beforeEach(async () => {
     if (path.startsWith('/api/v1/cart') || path.startsWith('/api/v1/checkout/')
       || path === '/api/v1/orders' || path.startsWith('/api/v1/orders/')) {
       return fetchCommerce(path, options);
+    }
+    if (path.startsWith('/api/v1/admin/')) {
+      return fetchAdmin(path, options);
     }
     return fetchAccess(path, options);
   });
@@ -819,4 +824,240 @@ test('shows shopper orders, retries detail reads, and presents a neutral not-fou
   expect(document.querySelector('[aria-label="Purchased items"]')).toBeNull();
   await clickMainLink('Back to my orders');
   expect(document.querySelector('h1').textContent).toBe('My orders');
+});
+
+const adminSpecFieldsPath = '/api/v1/admin/product-spec-fields';
+const adminProductsPath = '/api/v1/admin/products';
+const adminProduct = {
+  id: 'pilot-laptop', type: 'laptop', name: 'Pilot Laptop', stock: 4,
+  price_minor: 49900, currency: 'USD', version: 3, published: true, specs: {}, images: [],
+};
+const adminSpecFields = {
+  laptop: [
+    { name: 'processor', kind: 'text', limit: 12 },
+    { name: 'ram_gb', kind: 'integer', min: 2, max: 32 },
+    { name: 'width_mm', kind: 'measurement', min: 0 },
+    { name: 'capabilities', kind: 'tokens', max_items: 2, limit: 40 },
+  ],
+  accessory: [{ name: 'max_width_mm', kind: 'measurement', min: 0 }],
+};
+
+async function enterListingValue(control, value) {
+  const nativeSet = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value').set;
+  await act(async () => {
+    nativeSet.call(control, value);
+    control.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+}
+
+/** dea542aea3fa4e83a13d1caf717ad578 TASK-002 AC-002: Stock validation and versioned saving. */
+test('focuses invalid stock and saves only the changed quantity with the staff token', async () => {
+  session = { role: 'admin', csrf_token: 'staff-forgery-token' };
+  const product = adminProduct;
+  fetchAdmin.mockImplementation(async (path, { method }) => {
+    if (path === adminSpecFieldsPath) return Response.json(adminSpecFields);
+    if (path === adminProductsPath) return Response.json([product]);
+    if (path === `${adminProductsPath}/${product.id}` && method === 'PATCH') {
+      return Response.json({ ...product, stock: 8, version: 4 });
+    }
+    return Response.json([]);
+  });
+
+  await openPreview('/admin');
+  expect(document.querySelector('#admin-catalog-title').parentElement.textContent).toContain('4 in stock');
+  await clickMainLink('Edit Pilot Laptop');
+  const stock = document.querySelector('input[name="stock"]');
+  await enterListingValue(stock, '-1');
+  await act(async () => checkoutButton('Save changes').click());
+  expect(stock.getAttribute('aria-invalid')).toBe('true');
+  expect(document.activeElement).toBe(stock);
+  expect(fetchAdmin.mock.calls.some(([, options]) => options.method === 'PATCH')).toBe(false);
+
+  await enterListingValue(stock, '8');
+  await act(async () => checkoutButton('Save changes').click());
+  const [path, options] = fetchAdmin.mock.lastCall;
+  expect(path).toBe(`${adminProductsPath}/${product.id}`);
+  expect(options.headers.get('X-CSRF-Token')).toBe('staff-forgery-token');
+  expect(JSON.parse(options.body)).toEqual({ expected_version: 3, stock: 8 });
+  expect(document.querySelector('main').textContent).toContain('Listing saved.');
+});
+
+/** dea542aea3fa4e83a13d1caf717ad578 TASK-002 AC-002: Registry limits and exact labels on save. */
+test('uses the returned spec constraints and preserves commas inside capability labels', async () => {
+  session = { role: 'admin', csrf_token: 'staff-forgery-token' };
+  const exactLabel = 'displayport, alt mode';
+  const product = { ...adminProduct, specs: { capabilities: [exactLabel] } };
+  fetchAdmin.mockImplementation(async (path, { method, body }) => {
+    if (path === adminSpecFieldsPath) return Response.json(adminSpecFields);
+    if (method === 'PATCH') return Response.json({ ...product, specs: JSON.parse(body).specs });
+    return Response.json([product]);
+  });
+
+  await openPreview(`/admin/products/${product.id}`);
+  const ram = document.querySelector('[name="ram_gb"]');
+  const ports = document.querySelector('textarea[name="capabilities"]');
+  const width = document.querySelector('[name="width_mm"]');
+  const processor = document.querySelector('[name="processor"]');
+  expect(document.querySelector('[name="max_width_mm"]')).toBeNull();
+  expect(ports.value).toBe(exactLabel);
+  await act(async () => checkoutButton('Save changes').click());
+  expect(document.querySelector('main').textContent).toContain('No changes to save.');
+
+  await enterListingValue(processor, '1'.repeat(13));
+  await enterListingValue(ram, '33');
+  await enterListingValue(width, '0');
+  await enterListingValue(ports, `${exactLabel}\nusb-c\nhdmi`);
+  await act(async () => checkoutButton('Save changes').click());
+  [processor, ram, width, ports].forEach((control) => {
+    expect(control.getAttribute('aria-invalid')).toBe('true');
+  });
+  expect(document.activeElement).toBe(processor);
+
+  await enterListingValue(processor, '');
+  await enterListingValue(ram, '32');
+  await enterListingValue(width, '0.25');
+  await enterListingValue(ports, `${exactLabel}\nusb-c`);
+  await act(async () => checkoutButton('Save changes').click());
+  expect(JSON.parse(fetchAdmin.mock.lastCall[1].body)).toEqual({
+    expected_version: product.version,
+    specs: { ram_gb: 32, width_mm: 0.25, capabilities: [exactLabel, 'usb-c'] },
+  });
+});
+
+/** dea542aea3fa4e83a13d1caf717ad578 TASK-002 AC-002: Server errors identify controls or fall back to the form. */
+test('maps safe validation codes, keeps drafts, and focuses the first rejected field', async () => {
+  session = { role: 'admin', csrf_token: 'staff-forgery-token' };
+  const save = jest.fn()
+    .mockResolvedValueOnce(Response.json({ fields: {
+      'specs.ram_gb': 'out_of_range', stock: 'out_of_range', unexpected: 'do not display',
+    } }, { status: 422 }))
+    .mockResolvedValueOnce(Response.json({ fields: { unexpected: 'do not display' } }, { status: 422 }));
+  fetchAdmin.mockImplementation(async (path, { method }) => {
+    if (path === adminSpecFieldsPath) return Response.json(adminSpecFields);
+    if (method === 'PATCH') return save();
+    return Response.json([adminProduct]);
+  });
+
+  await openPreview(`/admin/products/${adminProduct.id}`);
+  const stock = document.querySelector('[name="stock"]');
+  const ram = document.querySelector('[name="ram_gb"]');
+  await enterListingValue(stock, '8');
+  await enterListingValue(ram, '16');
+  await act(async () => checkoutButton('Save changes').click());
+  expect(document.activeElement).toBe(ram);
+  const ramError = document.getElementById(ram.getAttribute('aria-describedby'));
+  expect(ramError.textContent).toBe('Enter a whole number from 2 to 32.');
+  expect(stock.value).toBe('8');
+  expect(ram.value).toBe('16');
+
+  await act(async () => checkoutButton('Save changes').click());
+  expect(document.activeElement.textContent).toContain('Could not save the listing.');
+  expect(document.querySelector('main').textContent).not.toContain('do not display');
+});
+
+/** dea542aea3fa4e83a13d1caf717ad578 TASK-002 AC-002: Stock edits survive an unpublish conflict. */
+test('returns focus on cancel and moves it to pending, error, or conflict UI on confirmation', async () => {
+  session = { role: 'admin', csrf_token: 'staff-forgery-token' };
+  let finishUnpublish;
+  let product = adminProduct;
+  fetchAdmin.mockImplementation(async (path, { method }) => {
+    if (path === adminSpecFieldsPath) return Response.json(adminSpecFields);
+    if (method === 'DELETE') return new Promise((resolve) => { finishUnpublish = resolve; });
+    return Response.json([product]);
+  });
+
+  await openPreview(`/admin/products/${product.id}`);
+  const dialog = document.querySelector('dialog');
+  dialog.showModal = () => dialog.setAttribute('open', '');
+  dialog.close = () => dialog.removeAttribute('open');
+  const trigger = checkoutButton('Unpublish');
+  const stock = document.querySelector('[name="stock"]');
+  await enterListingValue(stock, '8');
+  await act(async () => trigger.click());
+  await act(async () => checkoutButton('Cancel').click());
+  expect(document.activeElement).toBe(trigger);
+
+  async function confirm() {
+    await act(async () => trigger.click());
+    await act(async () => checkoutButton('Confirm unpublish').click());
+    expect(document.activeElement).toBe(stock.form);
+    expect(trigger.disabled).toBe(true);
+  }
+
+  await confirm();
+  await act(async () => finishUnpublish(Response.json({}, { status: 503 })));
+  expect(document.activeElement.textContent).toContain('Could not unpublish');
+
+  await confirm();
+  await act(async () => finishUnpublish(Response.json({}, { status: 409 })));
+  expect(document.activeElement).toBe(document.getElementById('listing-conflict'));
+  product = { ...product, version: 4, stock: 6 };
+  await act(async () => checkoutButton('Refresh listing').click());
+  await act(async () => checkoutButton('Use latest version and keep my edits').click());
+  expect(stock.value).toBe('8');
+  expect(document.activeElement).toBe(stock.form);
+});
+
+/** dea542aea3fa4e83a13d1caf717ad578 TASK-002 AC-002: Reason validation, stale review, and history. */
+test('requires an operational reason and keeps the correction draft through stale status review', async () => {
+  session = { role: 'admin', csrf_token: 'staff-forgery-token' };
+  const orderPath = '/api/v1/admin/orders/pilot-order';
+  const order = {
+    id: 'pilot-order', status: 'Placed', status_version: 1, currency: 'USD',
+    final_total_minor: 49900, subtotal_minor: 49900, discount_minor: 0,
+    fictional_details: {}, lines: [], correction_history: [],
+  };
+  const reason = 'Corrected a simulated scan';
+  let current = order;
+  fetchAdmin.mockImplementation(async (path, { method, body }) => {
+    if (path === orderPath) return Response.json(current);
+    if (path === `${orderPath}/status` && method === 'PATCH') {
+      const values = JSON.parse(body);
+      if (values.expected_status_version !== 2) {
+        current = { ...order, status: 'Packed', status_version: 2 };
+        return Response.json({ code: 'stale_order_status' }, { status: 409 });
+      }
+      return Response.json({ ...current, status: 'Delivered', status_version: 3, correction_history: [{
+        id: 'event', old_status: 'Packed', new_status: 'Delivered', reason,
+        actor: 'staff', occurred_at: '2026-01-01T00:00:00Z',
+      }] });
+    }
+    return Response.json([], { status: 404 });
+  });
+
+  await openPreview('/admin/orders/pilot-order');
+  const target = document.querySelector('select[name="target"]');
+  const reasonField = document.querySelector('select[name="reason"]');
+
+  async function choose(select, value) {
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+  }
+
+  expect(checkoutButton('Mark as Packed')).toBeDefined();
+  await choose(target, 'Delivered');
+  await act(async () => checkoutButton('Record correction').click());
+  expect(document.activeElement).toBe(reasonField);
+  expect(reasonField.getAttribute('aria-invalid')).toBe('true');
+  expect(fetchAdmin.mock.calls.some(([, options]) => options.method === 'PATCH')).toBe(false);
+
+  await choose(reasonField, reason);
+  await act(async () => checkoutButton('Record correction').click());
+  expect(checkoutButton('Record correction').disabled).toBe(true);
+  await act(async () => checkoutButton('Refresh order').click());
+  expect(checkoutButton('Record correction').disabled).toBe(true);
+  await act(async () => checkoutButton('I have reviewed the latest status').click());
+  expect(reasonField.value).toBe(reason);
+  expect(target.value).toBe('Delivered');
+  await act(async () => checkoutButton('Record correction').click());
+
+  expect(JSON.parse(fetchAdmin.mock.lastCall[1].body)).toEqual({
+    expected_status: 'Packed', expected_status_version: 2,
+    target_status: 'Delivered', mode: 'correction', reason,
+  });
+  expect(document.querySelector('#current-status-title').textContent).toContain('Delivered');
+  expect(document.querySelector('[aria-labelledby="correction-history-title"]').textContent)
+    .toContain(reason);
 });

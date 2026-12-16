@@ -17,6 +17,7 @@ import pytest
 import pytest_asyncio
 from alembic import command
 from alembic.config import Config
+from fastapi import Request
 from httpx import ASGITransport, AsyncClient, ReadError, Response
 from pydantic import SecretStr
 from sqlalchemy import func, insert, select, text, update
@@ -31,10 +32,11 @@ from api.access.service import (
     csrf_token,
     provision_invite,
 )
+from api.admin.audit import require_actor
 from api.cart.models import cart, cart_item
 from api.catalog.models import product
 from api.config import BACKEND_ROOT, Settings
-from api.db import build_engine
+from api.db import build_engine, unit_of_work
 from api.main import create_app
 from api.orders.models import order_line, order_submission, shopper_order
 
@@ -503,3 +505,157 @@ async def test_checkout_telemetry_excludes_input(checkout, caplog):
                       shopper.quote["quote_reference"]):
             _CHECK.assertNotIn(value, caplog.text)
             _CHECK.assertNotIn(value, response.text)
+
+
+@pytest.mark.asyncio
+async def test_checkout_commit_blocks_stale_admin_edit(checkout, monkeypatch):
+    """dea542aea3fa4e83a13d1caf717ad578 TASK-001 AC-001.
+
+    Verify a real checkout row lock prevents a stale admin stock edit.
+    """
+    shopper = await checkout.prepare("admin-race", laptop=1)
+    product_state = select(product.c.stock, product.c.version).where(
+        product.c.id == "laptop",
+    )
+    async with checkout.sessions() as database:
+        original_stock, original_version = (
+            await database.execute(product_state)
+        ).one()
+
+    release_commit = asyncio.Event()
+    checkout_pid = asyncio.get_running_loop().create_future()
+
+    async def pause_checkout_commit(request: Request):
+        async with checkout.sessions.begin() as database:
+            yield database
+            if request.url.path == f"{_CHECKOUT}/orders":
+                checkout_pid.set_result(
+                    await database.scalar(select(func.pg_backend_pid())),
+                )
+                await release_commit.wait()
+
+    async def staff_actor() -> str:
+        return "synthetic-staff"
+
+    overrides = checkout.transport.app.dependency_overrides
+    monkeypatch.setitem(overrides, require_actor, staff_actor)
+    monkeypatch.setitem(overrides, unit_of_work, pause_checkout_commit)
+    waiting_on_checkout = text(
+        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+        "WHERE application_name = :application_name "
+        "AND :checkout_pid = ANY(pg_blocking_pids(pid)))"
+    )
+
+    async with (
+        AsyncClient(
+            transport=checkout.transport, base_url="https://testserver",
+        ) as staff,
+        asyncio.timeout(10),
+        asyncio.TaskGroup() as tasks,
+    ):
+        placement = tasks.create_task(shopper.submit())
+        pid = await checkout_pid
+        edit = tasks.create_task(staff.patch(
+            "/api/v1/admin/products/laptop",
+            json={"expected_version": original_version, "stock": 99},
+        ))
+        while not edit.done():
+            async with checkout.sessions() as observer:
+                blocked = await observer.scalar(waiting_on_checkout, {
+                    "application_name": checkout.application_name,
+                    "checkout_pid": pid,
+                })
+            if blocked:
+                break
+            await asyncio.sleep(0.025)
+        else:
+            _CHECK.fail("Admin edit completed without waiting for checkout.")
+        release_commit.set()
+
+    _CHECK.assertEqual(placement.result().status_code, 201)
+    _error(edit.result(), "stale_product_version")
+    async with checkout.sessions() as database:
+        current_state = (await database.execute(product_state)).one()
+    _CHECK.assertEqual(
+        tuple(current_state), (original_stock - 1, original_version + 1),
+    )
+
+
+@pytest.mark.asyncio
+async def test_absolute_stock_edit_racing_placement_cannot_lose_write(
+    checkout, monkeypatch,
+):
+    """FEAT-006/TASK-003/AC-003: reject checkout behind a stock edit."""
+    shopper = await checkout.prepare("stock-edit-first", laptop=1)
+    before = await checkout.snapshot()
+    product_version = select(product.c.version).where(
+        product.c.id == "laptop",
+    )
+    async with checkout.sessions() as database:
+        original_version = await database.scalar(product_version)
+
+    release_commit = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    edit_pid = loop.create_future()
+    placement_pid = loop.create_future()
+    edit_path = "/api/v1/admin/products/laptop"
+
+    async def pause_edit_commit(
+        request: Request,
+    ) -> AsyncIterator[AsyncSession]:
+        async with checkout.sessions.begin() as database:
+            if request.url.path == f"{_CHECKOUT}/orders":
+                placement_pid.set_result(
+                    await database.scalar(select(func.pg_backend_pid())),
+                )
+            yield database
+            if request.url.path == edit_path:
+                edit_pid.set_result(
+                    await database.scalar(select(func.pg_backend_pid())),
+                )
+                await release_commit.wait()
+
+    async def staff_actor() -> str:
+        return "synthetic-staff"
+
+    overrides = checkout.transport.app.dependency_overrides
+    monkeypatch.setitem(overrides, require_actor, staff_actor)
+    monkeypatch.setitem(overrides, unit_of_work, pause_edit_commit)
+    waiting_on_edit = text(
+        "SELECT :edit_pid = ANY(pg_blocking_pids(:placement_pid))"
+    )
+
+    async with (
+        AsyncClient(
+            transport=checkout.transport, base_url="https://testserver",
+        ) as staff,
+        asyncio.timeout(10),
+        asyncio.TaskGroup() as tasks,
+    ):
+        edit = tasks.create_task(staff.patch(edit_path, json={
+            "expected_version": original_version, "stock": 0,
+        }))
+        blocker = await edit_pid
+        placement = tasks.create_task(shopper.submit())
+        contender = await placement_pid
+        while not placement.done():
+            async with checkout.sessions() as observer:
+                blocked = await observer.scalar(waiting_on_edit, {
+                    "edit_pid": blocker, "placement_pid": contender,
+                })
+            if blocked:
+                break
+            await asyncio.sleep(0.025)
+        else:
+            _CHECK.fail("Checkout completed without waiting for the edit.")
+        release_commit.set()
+
+    _CHECK.assertEqual(edit.result().status_code, 200, edit.result().text)
+    _error(placement.result(), "stock_conflict")
+    after = await checkout.snapshot()
+    _CHECK.assertEqual(after.counts, before.counts)
+    _CHECK.assertEqual(after.stock, {**before.stock, "laptop": 0})
+    async with checkout.sessions() as database:
+        _CHECK.assertEqual(
+            await database.scalar(product_version), original_version + 1,
+        )

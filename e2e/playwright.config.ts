@@ -4,7 +4,8 @@ import { defineConfig, devices } from '@playwright/test';
 const frontendUrl = 'https://127.0.0.1:5173';
 const backendUrl = 'http://127.0.0.1:8000';
 const databasePath = resolve(__dirname, '.tmp/lapkart.db');
-const backendPython = '../e2e/.tmp/backend-venv/bin/python';
+const backendVenv = '../e2e/.tmp/backend-venv';
+const backendPython = `${backendVenv}/bin/python`;
 
 export default defineConfig({
   testDir: './tests',
@@ -23,10 +24,11 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
     {
+      name: 'LapKart API',
       command: [
         'mkdir -p ../e2e/.tmp',
-        `([ -x ${backendPython} ] || python3 -m venv ../e2e/.tmp/backend-venv)`,
-        `(${backendPython} -m pip show lapkart-api >/dev/null 2>&1 || ${backendPython} -m pip install -r requirements.txt)`,
+        `([ -x ${backendPython} ] && grep -qx 'include-system-site-packages = true' ${backendVenv}/pyvenv.cfg || python3 -m venv --system-site-packages --without-pip ${backendVenv})`,
+        `${backendPython} ../e2e/support/install_backend_dependencies.py`,
         'rm -f ../e2e/.tmp/lapkart.db ../e2e/.tmp/lapkart.db-journal ../e2e/.tmp/lapkart.db-shm ../e2e/.tmp/lapkart.db-wal',
         `${backendPython} -m alembic upgrade head`,
         `exec ${backendPython} -m uvicorn --app-dir ../e2e/support pilot_access_backend:app --host 127.0.0.1 --port 8000`,
@@ -45,6 +47,7 @@ export default defineConfig({
       timeout: 180000,
     },
     {
+      name: 'LapKart frontend',
       command: [
         '([ -x node_modules/.bin/vite ] || npm ci)',
         'mkdir -p ../e2e/.tmp',

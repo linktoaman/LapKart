@@ -2,13 +2,30 @@
 
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from io import BytesIO
 from pathlib import Path
-from typing import Protocol
+from tempfile import NamedTemporaryFile
+from typing import Annotated, Literal, Protocol, runtime_checkable
 
 import anyio
+from anyio import BrokenWorkerProcess, CapacityLimiter, to_process
+from PIL import Image
+from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _CHUNK_SIZE = 64 * 1024
+_RASTER_WORKERS = CapacityLimiter(2)
+_UPLOAD_TYPES = {
+    "PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp",
+}
+
+
+class UploadPolicy(BaseModel):
+    """Approved raster formats and per-image input/output limits."""
+
+    formats: Annotated[set[Literal["PNG", "JPEG", "WEBP"]], Field(min_length=1)]
+    max_bytes: Annotated[int, Field(gt=0, le=10_000_000)]
+    max_pixels: Annotated[int, Field(gt=0, le=16_000_000)]
 
 
 class MediaSettings(BaseSettings):
@@ -19,6 +36,7 @@ class MediaSettings(BaseSettings):
     )
 
     local_root: Path | None = None
+    upload_policy: UploadPolicy | None = None
 
 
 class MediaNotFound(Exception):
@@ -27,6 +45,14 @@ class MediaNotFound(Exception):
 
 class MediaUnavailable(Exception):
     """Indicate that the private store cannot currently serve the object."""
+
+
+class InvalidUpload(Exception):
+    """Indicate that a raster could not be accepted or safely normalized."""
+
+
+class UploadTooLarge(InvalidUpload):
+    """Indicate that an upload exceeds the configured byte or pixel limit."""
 
 
 class MediaReader(Protocol):
@@ -45,11 +71,45 @@ class MediaStorage(Protocol):
         ...
 
 
+@runtime_checkable
+class WritableMediaStorage(MediaStorage, Protocol):
+    """Publish new objects only to a private, read-after-write store."""
+
+    async def put(self, key: str, content: bytes, content_type: str) -> None:
+        """Store complete bytes or raise MediaUnavailable."""
+        ...
+
+
 class LocalMediaStorage:
-    """Read curated, immutable preview files outside any static mount."""
+    """Store private preview objects outside any static mount."""
 
     def __init__(self, root: Path) -> None:
         self.root = anyio.Path(root)
+
+    async def put(self, key: str, content: bytes, content_type: str) -> None:
+        """Atomically expose a complete local object under its generated key."""
+        await anyio.to_thread.run_sync(self._write, key, content)
+
+    def _write(self, key: str, content: bytes) -> None:
+        temporary = None
+        try:
+            root = Path(self.root).resolve()
+            destination = (root / key).resolve()
+            if not destination.is_relative_to(root):
+                raise MediaUnavailable
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(dir=destination.parent, delete=False) as file:
+                temporary = Path(file.name)
+                file.write(content)
+            temporary.replace(destination)
+        except (OSError, ValueError):
+            raise MediaUnavailable from None
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     @asynccontextmanager
     async def open(self, key: str) -> AsyncIterator[MediaReader]:
@@ -67,6 +127,53 @@ class LocalMediaStorage:
             raise MediaNotFound from None
         except OSError:
             raise MediaUnavailable from None
+
+
+def _sanitize_raster(
+    content: bytes, policy: UploadPolicy,
+) -> tuple[bytes, str]:
+    try:
+        with Image.open(BytesIO(content), formats=list(policy.formats)) as source:
+            image_format = source.format
+            if image_format not in policy.formats:
+                raise InvalidUpload
+            if source.width * source.height > policy.max_pixels:
+                raise UploadTooLarge
+            if getattr(source, "is_animated", False):
+                raise InvalidUpload
+            source.verify()
+        with Image.open(BytesIO(content), formats=[image_format]) as source:
+            mode = "RGB" if image_format == "JPEG" else "RGBA"
+            with Image.new(mode, source.size) as clean:
+                with source.convert(mode) as pixels:
+                    clean.paste(pixels)
+                with BytesIO() as output:
+                    clean.save(output, format=image_format)
+                    if output.tell() > policy.max_bytes:
+                        raise UploadTooLarge
+                    return output.getvalue(), _UPLOAD_TYPES[image_format]
+    except Image.DecompressionBombError:
+        raise UploadTooLarge from None
+    except (OSError, SyntaxError, ValueError):
+        raise InvalidUpload from None
+
+
+async def sanitize_upload(
+    chunks: AsyncIterator[bytes], policy: UploadPolicy,
+) -> tuple[bytes, str]:
+    """Limit streamed input and re-encode pixels without source metadata."""
+    received = bytearray()
+    async for chunk in chunks:
+        if len(received) + len(chunk) > policy.max_bytes:
+            raise UploadTooLarge
+        received.extend(chunk)
+    try:
+        return await to_process.run_sync(
+            _sanitize_raster, bytes(received), policy,
+            limiter=_RASTER_WORKERS,
+        )
+    except BrokenWorkerProcess:
+        raise MediaUnavailable from None
 
 
 def _detect_content_type(header: bytes) -> str | None:
