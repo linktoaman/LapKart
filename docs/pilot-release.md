@@ -34,6 +34,8 @@ gate open when any required decision or evidence is missing.
 | ARC-OQ-004 | Pilot Lead, QA Lead and Cloud Operations agree on staging workload, data volume, latency percentile and ceiling, concurrency, errors, restore time, alert thresholds and browser/device/accessibility matrix before staging validation. |
 | ARC-OQ-006 / 008 | Privacy, Cloud Operations and the Pilot Lead approve backup/recovery policy, retention and purge scope, evaluator, cohort, scenarios, fictional fixtures and evaluation store. |
 | ARC-OQ-009 | Engineering and Security approve build, lint, type, coverage, scan and SBOM commands and formats, severity source, and diff coverage calculation before assessing the candidate. |
+| OQ-010 / ARC-OQ-011 | Pilot Lead and Cloud Operations name the selective recovery approver, operator, verifier and rerun/exclusion decision owner and agree on incident handoff before rehearsal. |
+| ARC-OQ-010 | Engineering and Security approve public traffic controls before public validation; these are not an access gate or a change to private link validity. |
 
 ## Candidate checklist and evidence
 
@@ -82,10 +84,16 @@ checks after remediation; do not share the pilot URL while a required gate is op
   restored copy out of service until the purge is reapplied and independently
   verified. Record timings, data checks and the verification sign-off separately
   from the application rollback rehearsal.
+- [ ] **Selective recovery:** Complete the [restricted recovery rehearsal](pilot-selective-recovery.md)
+  in managed staging. Verify audited corrections, checkout-safe reconciliation,
+  surviving valid writes, immutable receipts and working private links. Record
+  approval and verification evidence, including the ARC-OQ-011 disposition
+  process. Recheck the reviewed task catalog and stock before evaluation.
 - [ ] **Monitoring and privacy:** Use redacted logs/traces with route templates,
   safe correlation identifiers, timings and failure categories. Track aggregate
   rates and latency, separating simulated declines and stock conflicts from
-  service failures. Verify that alerts for unexpected server errors, latency,
+  service failures. Monitor aggregate public retailer mutation rates. Verify
+  that alerts for unexpected server errors, latency,
   database saturation, and backup or purge failures reach the approved
   Operations responder. Check redaction across app, edge, error and storage
   telemetry: exclude emails, credentials, raw queries or
