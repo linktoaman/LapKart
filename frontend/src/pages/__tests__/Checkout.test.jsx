@@ -7,7 +7,8 @@ import request from '../../api/client.js';
 import AppShell from '../../components/AppShell.jsx';
 import Cart from '../Cart.jsx';
 import Checkout from '../Checkout.jsx';
-import CheckoutReview, { OrderAcknowledgement } from '../CheckoutReview.jsx';
+import CheckoutReview from '../CheckoutReview.jsx';
+import Confirmation from '../Confirmation.jsx';
 
 jest.mock('../../api/client.js', () => ({ __esModule: true, default: jest.fn() }));
 
@@ -74,6 +75,10 @@ beforeEach(async () => {
       case cartPath: return readCart(options);
       case quotePath: return issueQuote(options);
       case orderPath: return placeOrder(options);
+      case `/api/v1/orders/${orderId}`: return {
+        ...cart, id: orderId, status: 'Placed', final_total_minor: cart.total_minor,
+        fictional_details: fictionalDetails,
+      };
       case '/api/v1/products/mouse': return { name: 'Mouse', images: [] };
       default: throw new Error(`Unexpected API request: ${path}`);
     }
@@ -97,7 +102,7 @@ async function render(path = '/checkout') {
               <Route path="/cart" element={<Cart />} />
               <Route path="/checkout" element={<Checkout />} />
               <Route path="/checkout/review" element={<CheckoutReview />} />
-              <Route path="/orders/:id/confirmation" element={<OrderAcknowledgement />} />
+              <Route path="/orders/:id/confirmation" element={<Confirmation />} />
             </Routes>
           </AppShell>
         </MemoryRouter>
