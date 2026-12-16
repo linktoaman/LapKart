@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { catalogRoute, priceLabel, productRoute, useCatalogRequest } from '../api/catalog.js';
 import AsyncState, { Button } from '../components/AsyncState.jsx';
+import CartActions from '../components/CartActions.jsx';
 import { CompareToggle, ProductArt, StockLabel } from '../components/catalog/ProductCard.jsx';
 import Recommendations, { AccessoryCompatibility } from '../components/catalog/Recommendations.jsx';
 import { useCompare } from '../state/compare.js';
@@ -74,12 +75,9 @@ function ProductInfo({
           </div>
           <p>{description || 'Description unavailable.'}</p>
           <div className="storefront-actions">
-            {(stock > 0 && renderCart?.(product)) || (
-              <Button disabled>Add to cart</Button>
-            )}
+            {(stock > 0 && renderCart?.(product)) || <CartActions product={product} />}
             {renderCompare ? renderCompare(product) : <CompareToggle product={product} />}
           </div>
-          {stock > 0 && !renderCart && <p className="muted">Cart is not available yet.</p>}
           <h2 id="specifications-title">Specifications</h2>
           <dl>
             {rows.map(([label, value, unit]) => (

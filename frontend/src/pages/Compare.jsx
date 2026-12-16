@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { priceLabel, productRoute } from '../api/catalog.js';
 import { loadComparison, useComparisonRequest } from '../api/comparison.js';
 import AsyncState, { Button } from '../components/AsyncState.jsx';
-import { ProductArt } from '../components/catalog/ProductCard.jsx';
+import CartActions from '../components/CartActions.jsx';
+import { ProductArt, StockLabel } from '../components/catalog/ProductCard.jsx';
 import { useCompare } from '../state/compare.js';
 
 function rowValue({ key, values, unit }, product, index) {
@@ -27,6 +28,8 @@ function CompareProduct({ product, onRemove }) {
     <div className="compare-product">
       <ProductArt key={image?.id} product={product} image={image} />
       <Link to={productRoute(id)} state={{ returnTo: '/compare' }}>{name}</Link>
+      <StockLabel stock={product.stock} />
+      <CartActions product={product} />
       <Button variant="secondary" aria-label={`Remove ${name} from comparison`}
         onClick={() => onRemove(id)}
       >Remove</Button>
