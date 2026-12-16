@@ -28,7 +28,6 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from api.admin.audit import require_actor
 from api.cart.credential import CART_COOKIE
 from api.cart.models import anonymous_cart as cart
 from api.cart.models import anonymous_cart_item as cart_item
@@ -544,11 +543,7 @@ async def test_checkout_commit_blocks_stale_admin_edit(checkout, monkeypatch):
                 )
                 await release_commit.wait()
 
-    async def staff_actor() -> str:
-        return "synthetic-staff"
-
     overrides = checkout.transport.app.dependency_overrides
-    monkeypatch.setitem(overrides, require_actor, staff_actor)
     monkeypatch.setitem(overrides, unit_of_work, pause_checkout_commit)
     waiting_on_checkout = text(
         "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
@@ -625,11 +620,7 @@ async def test_absolute_stock_edit_racing_placement_cannot_lose_write(
                 )
                 await release_commit.wait()
 
-    async def staff_actor() -> str:
-        return "synthetic-staff"
-
     overrides = checkout.transport.app.dependency_overrides
-    monkeypatch.setitem(overrides, require_actor, staff_actor)
     monkeypatch.setitem(overrides, unit_of_work, pause_edit_commit)
     waiting_on_edit = text(
         "SELECT :edit_pid = ANY(pg_blocking_pids(:placement_pid))"

@@ -1,11 +1,9 @@
 """Append restricted audit events inside the caller's transaction."""
 
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import uuid4
 
-from fastapi import Depends
-from pydantic import BaseModel, field_validator
 from sqlalchemy import (
     JSON,
     CheckConstraint,
@@ -19,18 +17,21 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.access.guards import AdminIdentity
 from api.db import Base
-from api.errors import ApiError
 
 Resource = Literal["product", "order"]
 AuditValue = str | int | bool | list[str] | dict[str, int | float | None]
+ATTRIBUTION_CHECK = (
+    "(operation_kind = 'anonymous' AND actor IS NULL) OR "
+    "(operation_kind IN ('offline', 'legacy_staff') AND actor IS NOT NULL)"
+)
 
 admin_audit = Table(
     "admin_audit",
     Base.metadata,
     Column("id", String(32), primary_key=True),
-    Column("actor", String(512), nullable=False),
+    Column("actor", String(512)),
+    Column("operation_kind", String(16), nullable=False),
     Column(
         "occurred_at", DateTime(timezone=True), nullable=False,
         server_default=func.now(),
@@ -42,54 +43,29 @@ admin_audit = Table(
     Column("after_data", JSON(none_as_null=True), nullable=False),
     Column("reason", String(240)),
     CheckConstraint("resource_type IN ('product', 'order')", name="resource"),
+    CheckConstraint(ATTRIBUTION_CHECK, name="attribution"),
     Index(
         "ix_admin_audit_resource", "resource_type", "resource_id", "occurred_at",
     ),
 )
 
 
-async def require_actor(identity: AdminIdentity) -> str:
-    """Require a verified staff subject for attribution on every request."""
-    if not identity.staff_subject:
-        raise ApiError(403)
-    return identity.staff_subject
-
-
-AdminActor = Annotated[str, Depends(require_actor)]
-
-
-class Correction(BaseModel):
-    """Expose the restricted, allowlisted order correction record."""
-
-    id: str
-    actor: str
-    occurred_at: datetime
-    old_status: str
-    new_status: str
-    reason: str
-
-    @field_validator("occurred_at")
-    @classmethod
-    def as_utc(cls, value: datetime) -> datetime:
-        """Add UTC to timezone-naive SQLite timestamps."""
-        return value.replace(tzinfo=UTC) if value.tzinfo is None else value
-
-
 async def append_event(
     database: AsyncSession,
     *,
-    actor: str,
     resource_type: Resource,
     resource_id: str,
     action: str,
     before: dict[str, AuditValue] | None,
     after: dict[str, AuditValue],
     reason: str | None = None,
+    actor: str | None = None,
 ) -> None:
-    """Persist caller-allowlisted values; do not log or commit here."""
+    """Persist allowlisted values; only offline callers may name an actor."""
     await database.execute(insert(admin_audit).values(
         id=uuid4().hex,
         actor=actor,
+        operation_kind="anonymous" if actor is None else "offline",
         resource_type=resource_type,
         resource_id=resource_id,
         action=action,

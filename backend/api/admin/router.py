@@ -1,4 +1,4 @@
-"""Expose privileged catalog and order operations on a guarded router."""
+"""Expose public retailer operations with same-origin browser writes."""
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
@@ -10,7 +10,6 @@ from fastapi.responses import Response, StreamingResponse
 from fastapi.routing import APIRoute
 
 from api.admin import catalog, orders
-from api.admin.audit import AdminActor, require_actor
 from api.catalog.schemas import CatalogId, Product, ProductType
 from api.db import UnitOfWork
 from api.errors import ApiError, ErrorEnvelope
@@ -22,11 +21,9 @@ from api.media.service import (
     UploadPolicy,
     UploadTooLarge,
     WritableMediaStorage,
+    open_image_stream,
     sanitize_upload,
-    stream_image,
-    verify_image,
 )
-from api.orders.service import OrderSummary
 
 _FIELD_ERROR_CODES = {
     "missing": "required",
@@ -74,9 +71,22 @@ class CatalogWriteRoute(APIRoute):
         return validate
 
 
-router = APIRouter(
-    prefix="/admin", tags=["admin"], dependencies=[Depends(require_actor)],
-)
+async def _require_same_origin(request: Request) -> None:
+    """Check browser provenance without treating it as authorization."""
+    fetch_site = request.headers.getlist("sec-fetch-site")
+    origins = request.headers.getlist("origin")
+    expected = f"{request.url.scheme}://{request.url.netloc}"
+    if (fetch_site and fetch_site != ["same-origin"]) or (
+        (origins or fetch_site) and origins != [expected]
+    ):
+        raise ApiError(
+            403, code="invalid_origin",
+            message="Retailer writes must come from this site.",
+        )
+
+
+router = APIRouter(prefix="/admin", tags=["admin"])
+writes = APIRouter(dependencies=[Depends(_require_same_origin)])
 catalog_writes = APIRouter(route_class=CatalogWriteRoute)
 ProductId = Annotated[CatalogId, Path(alias="id")]
 OrderId = Annotated[str, Path(alias="id", pattern=r"^[A-Za-z0-9_-]{1,32}$")]
@@ -89,7 +99,7 @@ async def _stream_resources() -> AsyncIterator[AsyncExitStack]:
 
 @router.get("/products", response_model=list[Product])
 async def get_products(database: UnitOfWork) -> list[Product]:
-    """List all staff-editable products, including unpublished listings."""
+    """List editable products, including unpublished listings."""
     return await catalog.list_products(database)
 
 
@@ -99,39 +109,39 @@ async def get_products(database: UnitOfWork) -> list[Product]:
     response_model_exclude_none=True,
 )
 async def get_spec_fields() -> dict[ProductType, list[catalog.SpecField]]:
-    """Expose compatibility field metadata to the authorized editor."""
+    """Expose compatibility field metadata to the retailer editor."""
     return catalog.spec_fields()
 
 
 @catalog_writes.post("/products", status_code=201, response_model=Product)
 async def post_product(
-    database: UnitOfWork, actor: AdminActor, payload: catalog.ProductCreate,
+    database: UnitOfWork, payload: catalog.ProductCreate,
 ) -> Product:
     """Create a listing and atomically record its initial audit event."""
-    return await catalog.create_product(database, actor, payload)
+    return await catalog.create_product(database, payload)
 
 
 @catalog_writes.patch("/products/{id}", response_model=Product)
 async def edit_product(
-    product_id: ProductId, database: UnitOfWork, actor: AdminActor,
+    product_id: ProductId, database: UnitOfWork,
     payload: catalog.ProductPatch,
 ) -> Product:
     """Apply a versioned listing edit."""
-    return await catalog.patch_product(database, actor, product_id, payload)
+    return await catalog.patch_product(database, product_id, payload)
 
 
-@router.delete("/products/{id}", response_model=Product)
+@writes.delete("/products/{id}", response_model=Product)
 async def remove_product(
-    product_id: ProductId, database: UnitOfWork, actor: AdminActor,
+    product_id: ProductId, database: UnitOfWork,
     payload: catalog.ExpectedVersion,
 ) -> Product:
     """Unpublish a versioned listing without touching purchase snapshots."""
     return await catalog.unpublish_product(
-        database, actor, product_id, payload.expected_version,
+        database, product_id, payload.expected_version,
     )
 
 
-@router.post(
+@writes.post(
     "/products/{id}/images",
     status_code=201,
     response_model=Product,
@@ -161,7 +171,6 @@ async def remove_product(
 )
 async def upload_image(
     product_id: ProductId, request: Request, database: UnitOfWork,
-    actor: AdminActor,
     expected_version: Annotated[int, Query(ge=1, le=2**31 - 1)],
     alt: Annotated[catalog.Name, Query()],
     replace_image_id: Annotated[CatalogId | None, Query()] = None,
@@ -190,7 +199,7 @@ async def upload_image(
             503, message="Image processing is unavailable.",
         ) from None
     return await catalog.attach_image(
-        database, actor, product_id, expected_version, storage, content,
+        database, product_id, expected_version, storage, content,
         content_type, alt, replace_image_id,
     )
 
@@ -201,20 +210,21 @@ async def get_image(
     database: UnitOfWork,
     resources: Annotated[AsyncExitStack, Depends(_stream_resources)],
 ) -> StreamingResponse:
-    """Stream an attached image to staff even if the listing is unpublished."""
-    key, content_type = await catalog.image_reference(database, product_id, image_id)
+    """Stream an attached retailer image even when unpublished."""
+    reference = await catalog.image_reference(database, product_id, image_id)
     storage: MediaStorage | None = request.app.state.media_storage
     if storage is None:
         raise ApiError(503)
     try:
-        reader = await resources.enter_async_context(storage.open(key))
-        header = await verify_image(reader, content_type)
+        chunks = await resources.enter_async_context(
+            open_image_stream(storage, reference),
+        )
     except MediaNotFound:
         raise ApiError(404) from None
     except (MediaUnavailable, OSError):
         raise ApiError(503) from None
     return StreamingResponse(
-        stream_image(reader, header), media_type=content_type,
+        chunks, media_type=reference.content_type,
         headers={
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
@@ -222,27 +232,32 @@ async def get_image(
     )
 
 
-@router.get("/orders", response_model=list[OrderSummary])
-async def get_orders(database: UnitOfWork) -> list[OrderSummary]:
-    """List committed orders across all stages for authorized staff."""
+@router.get("/orders", response_model=list[orders.RetailerOrder])
+async def get_orders(database: UnitOfWork) -> list[orders.RetailerOrder]:
+    """List the public projection of committed anonymous orders."""
     return await orders.list_orders(database)
 
 
-@router.get("/orders/{id}", response_model=orders.AdminOrderDetail)
+@router.get("/orders/{id}", response_model=orders.RetailerOrder)
 async def get_order(
-    order_id: OrderId, database: UnitOfWork,
-) -> orders.AdminOrderDetail:
-    """Return the stored receipt and restricted correction history."""
-    return await orders.get_order(database, order_id)
+    order_id: OrderId, database: UnitOfWork, response: Response,
+) -> orders.RetailerOrder:
+    """Return the public order and carry the precondition in a header."""
+    projection, version = await orders.get_order(database, order_id)
+    response.headers[orders.STATUS_VERSION_HEADER] = str(version)
+    return projection
 
 
-@router.patch("/orders/{id}/status", response_model=orders.AdminOrderDetail)
+@writes.patch("/orders/{id}/status", response_model=orders.RetailerOrder)
 async def patch_status(
-    order_id: OrderId, database: UnitOfWork, actor: AdminActor,
+    order_id: OrderId, database: UnitOfWork, response: Response,
     payload: orders.StatusPatch,
-) -> orders.AdminOrderDetail:
+) -> orders.RetailerOrder:
     """Advance or correct one order and persist its audit atomically."""
-    return await orders.change_status(database, actor, order_id, payload)
+    projection, version = await orders.change_status(database, order_id, payload)
+    response.headers[orders.STATUS_VERSION_HEADER] = str(version)
+    return projection
 
 
-router.include_router(catalog_writes)
+writes.include_router(catalog_writes)
+router.include_router(writes)
