@@ -40,6 +40,7 @@ from api.access.service import (
     provision_invite,
     redeem_link,
 )
+from api.admin.audit import admin_audit
 from api.cart.models import cart, cart_item, checkout_quote
 from api.config import Settings
 from api.db import build_engine
@@ -117,8 +118,11 @@ class PurgeTarget:
         return statement
 
 
-def _has_rows(table: Table) -> Select[tuple[bool]]:
-    return select(exists(select(1).select_from(table)))
+def _has_rows(target: PurgeTarget) -> Select[tuple[bool]]:
+    query = select(1).select_from(target.table)
+    if target.participant_rows is not None:
+        query = query.where(target.participant_rows)
+    return select(exists(query))
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +144,7 @@ _CART_TARGETS = tuple(
 _ORDER_TARGETS = tuple(
     PurgeTarget(table) for table in (order_submission, order_line, shopper_order)
 )
+_AUDIT_TARGET = PurgeTarget(admin_audit, admin_audit.c.resource_type == "order")
 
 
 def _database_tables(connection: Connection) -> set[str]:
@@ -183,7 +188,8 @@ async def run_closeout(
         raise CloseoutError("Authorized evaluation sign-off required.")
 
     targets = (
-        *feature_targets, *_ORDER_TARGETS, *_CART_TARGETS, *_ACCESS_TARGETS,
+        *feature_targets, _AUDIT_TARGET, *_ORDER_TARGETS, *_CART_TARGETS,
+        *_ACCESS_TARGETS,
         PurgeTarget(invite),
     )
     phase = "access isolation"
@@ -227,10 +233,7 @@ async def run_closeout(
         async with sessions() as database:
             await _check_inventory(database, targets, non_participant_tables)
             for target in targets:
-                if (
-                    target.participant_rows is None
-                    and await database.scalar(_has_rows(target.table))
-                ):
+                if await database.scalar(_has_rows(target)):
                     raise CloseoutError
             if await controls.verify_primary(database) is not True:
                 raise CloseoutError
@@ -339,6 +342,7 @@ async def _synthetic_closeout() -> CloseoutEvidence:
                     invite, *(target.table for target in _ACCESS_TARGETS),
                     *(target.table for target in _CART_TARGETS),
                     *(target.table for target in _ORDER_TARGETS),
+                    _AUDIT_TARGET.table,
                 ],
             )
         async with sessions.begin() as database:
