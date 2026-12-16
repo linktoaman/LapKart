@@ -17,7 +17,7 @@ SEED = json.loads(SEED_PATH.read_text(encoding='utf-8'))
 
 
 async def approved_comparison_rules(request: Request):
-    records = SEED['scenarios']['FAC-003']
+    records = SEED['scenarios']['FAC-001']
     if request.path_params.get('id') not in {
         record for record in records if SEED['products'].get(record, {}).get('type') == 'laptop'
     }:

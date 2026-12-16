@@ -10,6 +10,9 @@ type SpecValue = string | number | string[] | null;
 export type Product = {
   id: string;
   name: string;
+  brand: string;
+  category: string | null;
+  images: { id: string; alt: string }[];
   price_minor: number;
   currency: string;
   specs: Record<string, SpecValue>;
@@ -84,10 +87,19 @@ export function shortlist(page: Page, count: number) {
     .getByRole('link', { name: `Compare (${count})`, exact: true });
 }
 
-export async function openAnonymousComparisonStorefront(page: Page) {
+export async function openAnonymousLaptopCatalog(page: Page) {
   await expectFreshVisitor(page);
   await openStorefront(page);
+  await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Laptops', level: 1, exact: true })).toBeVisible();
   await expect(shortlist(page, 0)).toBeVisible();
+}
+
+export async function expectNoSignInPrompt(page: Page, publicPath: string) {
+  const signIn = /\b(?:sign[\s-]*in|log[\s-]*in)\b/i;
+  await expect(page).toHaveURL(publicPath);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('main').getByText(signIn)).toHaveCount(0);
 }
 
 export function compareButton(page: Page, product: Product) {
@@ -114,7 +126,11 @@ export async function expectColumns(table: Locator, products: Product[]) {
 }
 
 export async function expectRowValues(table: Locator, label: string, products: Product[], values: string[]) {
-  const names = await table.getByRole('columnheader').getByRole('link').allTextContents();
+  const columns = table.getByRole('columnheader');
+  const productLinks = products.map(({ name }) => columns.getByRole('link', { name, exact: true }))
+    .reduce((links, link) => links.or(link));
+  await expect(productLinks).toHaveCount(products.length);
+  const names = await productLinks.allTextContents();
   const byName = new Map(products.map((product, index) => [product.name, values[index]]));
   const expected = names.map((name) => {
     const value = byName.get(name.trim());
