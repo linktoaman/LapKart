@@ -43,6 +43,18 @@ contain explicitly safe references. For same-origin frontend integration,
 proxy `/api` to FastAPI in Vite development and route `/api` to FastAPI on the
 same HTTPS origin as the built frontend in managed environments.
 
+## Cart and checkout review
+
+Apply `003_cart` (or `alembic upgrade head`) before using the shopper cart
+and quote endpoints. Cart quantities never reserve stock. Unavailable lines
+stay in the cart but do not count toward the subtotal. Stock conflicts use
+the shared error envelope; `allowed_quantity` and `available_quantity` are
+decimal strings. The cart currency is null when no listed lines remain.
+Quotes use the same breakdown, with zero discounts and no tax or delivery
+fees. A fresh quote replaces the shopper's last review. Order placement must
+validate `quote_reference` with `validate_quote` in the order transaction.
+Built-in closeout purges carts, their lines, and quote records.
+
 ## Catalog and private media
 
 Apply `alembic upgrade head` and load only approved retailer data before
