@@ -42,7 +42,7 @@ CatalogClient = tuple[FastAPI, AsyncClient]
 
 @pytest.mark.parametrize("check", tuple(Check))
 def test_missing_operands_suppress_matches(check: Check) -> None:
-    """42f09a8c93a44f84aba246897afac379 TASK-001 AC-001.
+    """42f09a8c93a44f84aba246897afac379 TASK-003 AC-004.
 
     A missing operand on either side blocks an otherwise passing rule.
     """
@@ -54,28 +54,45 @@ def test_missing_operands_suppress_matches(check: Check) -> None:
     TestCase().assertFalse(evaluate_rule(_FIT, _LAPTOP, missing_accessory))
 
 
+@pytest.mark.parametrize("difference", (0, 0.01), ids=("at-limit", "below"))
+def test_dimensions_fit_and_required_capability_is_supported(
+    difference: float,
+) -> None:
+    """42f09a8c93a44f84aba246897afac379 TASK-003 AC-004.
+
+    Accept inclusive limits and normalized, explicitly supported tokens.
+    """
+    laptop = _LAPTOP.model_copy(update={
+        "width_mm": 300 - difference,
+        "depth_mm": 200 - difference,
+        "thickness_mm": 20 - difference,
+        "screen_inches": 14 - difference,
+    })
+    TestCase().assertTrue(evaluate_rule(_FIT, laptop, _ACCESSORY))
+
+
 @pytest.mark.parametrize("check", (
     Check.WIDTH, Check.DEPTH, Check.THICKNESS, Check.SCREEN,
 ))
-def test_inclusive_limits(check: Check) -> None:
-    """42f09a8c93a44f84aba246897afac379 TASK-001 AC-001.
+def test_dimensions_just_over_limit_fail(check: Check) -> None:
+    """42f09a8c93a44f84aba246897afac379 TASK-003 AC-004.
 
-    An exact fit passes, but exceeding any one maximum fails.
+    Reject a complete input that exceeds any one maximum.
     """
     laptop_key, _ = check.value
     too_large = _LAPTOP.model_copy(update={
         laptop_key: getattr(_LAPTOP, laptop_key) + 0.01,
     })
 
-    TestCase().assertTrue(evaluate_rule(_FIT, _LAPTOP, _ACCESSORY))
     TestCase().assertFalse(evaluate_rule(_FIT, too_large, _ACCESSORY))
 
 
-@pytest.mark.parametrize("capabilities", (None, [], ["USB-C"], ["USB40"]))
-def test_protocol_requires_exact_support(
-    capabilities: list[str] | None,
-) -> None:
-    """Reject unknown, absent, connector-only, and near-match protocols."""
+@pytest.mark.parametrize("capabilities", ([], ["USB-C"], ["USB40"]))
+def test_protocol_requires_exact_support(capabilities: list[str]) -> None:
+    """42f09a8c93a44f84aba246897afac379 TASK-003 AC-004.
+
+    Reject known lists without the protocol, including empty lists.
+    """
     laptop = _LAPTOP.model_copy(update={"capabilities": capabilities})
     TestCase().assertFalse(evaluate_rule(_FIT, laptop, _ACCESSORY))
 
@@ -126,29 +143,34 @@ async def catalog_client() -> AsyncIterator[CatalogClient]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ids", (
+    ["first", "second"], ["third", "first", "second"],
+))
 async def test_compare_aligns_published_products(
-    catalog_client: CatalogClient,
+    catalog_client: CatalogClient, ids: list[str],
 ) -> None:
     """Preserve request ordering, mixed availability, and minor prices."""
     _, client = catalog_client
-    response = await client.get(
-        "/api/v1/compare?ids=third&ids=first&ids=second",
-    )
+    response = await client.get("/api/v1/compare", params={"ids": ids})
     check = TestCase()
     check.assertEqual(response.status_code, 200)
     body = response.json()
-    check.assertEqual(
-        [item["id"] for item in body["products"]],
-        ["third", "first", "second"],
-    )
+    check.assertEqual([item["id"] for item in body["products"]], ids)
     rows = {row["key"]: row for row in body["rows"]}
     check.assertEqual(body["rows"][0]["key"], "price_minor")
-    check.assertEqual(rows["price_minor"]["values"], [900, 500, 700])
-    check.assertEqual(rows["ram_gb"]["values"], [32, None, 16])
+    prices = {"first": 500, "second": 700, "third": 900}
+    memory = {"first": None, "second": 16, "third": 32}
+    check.assertEqual(
+        rows["price_minor"]["values"], [prices[item] for item in ids],
+    )
+    check.assertEqual(
+        rows["ram_gb"]["values"], [memory[item] for item in ids],
+    )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("query", "status"), (
+    ("", 422),
     ("ids=first", 422),
     ("ids=first&ids=first", 422),
     ("ids=first&ids=second&ids=third&ids=hidden", 422),
@@ -186,17 +208,22 @@ async def test_compatibility_uses_approved_rules_and_current_specs(
     app.dependency_overrides[get_approved_rules] = approved_rules
     response = await client.get(url)
     check.assertEqual(response.status_code, 200)
-    check.assertEqual(response.json(), [
+    matches = [
         {"id": "case", "reason": reason, "rule_version": "synthetic-v3"},
-    ])
+    ]
+    check.assertEqual(response.json(), matches)
 
-    for changes in ({"max_width_mm": None}, {"published": False}):
+    for changes, expected in (
+        ({"max_width_mm": None}, []),
+        ({"max_width_mm": 300}, matches),
+        ({"published": False}, []),
+    ):
         async with app.state.session_factory.begin() as database:
             await database.execute(
                 update(product).where(product.c.id == "case").values(
-                    **({"max_width_mm": 300} | changes),
+                    **changes,
                 ),
             )
         response = await client.get(url)
         check.assertEqual(response.status_code, 200)
-        check.assertEqual(response.json(), [])
+        check.assertEqual(response.json(), expected)
