@@ -1,11 +1,10 @@
-"""Expose pilot-only comparison and verified recommendation endpoints."""
+"""Expose public comparison and verified recommendation endpoints."""
 
 from collections.abc import Mapping
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
-from api.access.guards import ListingIdentity
 from api.catalog.schemas import CatalogId
 from api.compatibility import service
 from api.compatibility.rules import Rule, get_approved_rules
@@ -22,13 +21,11 @@ ApprovedRules = Annotated[Mapping[str, Rule], Depends(get_approved_rules)]
     response_model=Comparison,
     summary="Compare two or three published laptops",
     responses={
-        401: {"model": ErrorEnvelope, "description": "Session required"},
         404: {"model": ErrorEnvelope, "description": "Laptop unavailable"},
         422: {"model": ErrorEnvelope, "description": "Invalid selection"},
     },
 )
 async def compare(
-    _identity: ListingIdentity,
     database: UnitOfWork,
     ids: Annotated[list[CatalogId], Query(min_length=2, max_length=3)],
 ) -> Comparison:
@@ -46,13 +43,11 @@ async def compare(
     response_model=list[VerifiedAccessory],
     summary="List verified accessories for a published laptop",
     responses={
-        401: {"model": ErrorEnvelope, "description": "Session required"},
         404: {"model": ErrorEnvelope, "description": "Laptop unavailable"},
     },
 )
 async def compatible_accessories(
     id: CatalogId,
-    _identity: ListingIdentity,
     database: UnitOfWork,
     rules: ApprovedRules,
 ) -> list[VerifiedAccessory]:
