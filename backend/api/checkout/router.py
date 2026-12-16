@@ -1,4 +1,4 @@
-"""Expose atomic simulated placement to verified shoppers."""
+"""Expose atomic simulated placement to anonymous browser carts."""
 
 from collections.abc import Awaitable, Callable
 from typing import Annotated
@@ -7,7 +7,7 @@ from fastapi import APIRouter, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
-from api.cart.router import ShopperId
+from api.cart.credential import CartId
 from api.checkout.schemas import (
     FictionalDetails,
     PlacementRequest,
@@ -72,8 +72,9 @@ router = APIRouter(tags=["checkout"], route_class=_PlacementRoute)
     },
 )
 async def post_order(
-    body: PlacementRequest, shopper_id: ShopperId, database: UnitOfWork,
-    key: IdempotencyKey,
+    body: PlacementRequest, cart_id: CartId, database: UnitOfWork,
+    key: IdempotencyKey, response: Response,
 ) -> PlacementResult:
     """Commit one simulated placement and replay committed receipts."""
-    return await place_order(database, shopper_id, key, body)
+    response.headers["Cache-Control"] = "private, no-store"
+    return await place_order(database, cart_id, key, body)

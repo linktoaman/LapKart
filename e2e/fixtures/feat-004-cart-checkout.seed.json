@@ -64,11 +64,28 @@
     }
   },
   "carts": {
-    "empty-cart": {
-      "shopper_id": "checkout-shopper-one",
+    "anonymous-empty-cart": {
       "revision": 0,
       "currency": null,
       "items": []
+    },
+    "anonymous-two-notebook-cart": {
+      "revision": 1,
+      "currency": "USD",
+      "items": [{"product_id": "juniper-notebook", "quantity": 2}]
+    },
+    "anonymous-one-notebook-cart": {
+      "revision": 1,
+      "currency": "USD",
+      "items": [{"product_id": "juniper-notebook", "quantity": 1}]
+    },
+    "anonymous-mixed-cart": {
+      "revision": 2,
+      "currency": "USD",
+      "items": [
+        {"product_id": "juniper-notebook", "quantity": 1},
+        {"product_id": "juniper-sleeve", "quantity": 2}
+      ]
     },
     "mixed-cart": {
       "shopper_id": "checkout-shopper-one",
@@ -128,6 +145,48 @@
     "simulated-decline": {"simulated_outcome": "decline"},
     "simulated-success": {"simulated_outcome": "success"}
   },
+  "quotes": {
+    "anonymous-mixed-quote": {
+      "cart_id": "anonymous-mixed-cart",
+      "expected_breakdown": {
+        "revision": 2,
+        "lines": [
+          {
+            "product_id": "juniper-notebook",
+            "name": "Juniper Notebook",
+            "quantity": 1,
+            "unit_price_minor": 80000,
+            "line_total_minor": 80000,
+            "available": true,
+            "issue": null
+          },
+          {
+            "product_id": "juniper-sleeve",
+            "name": "Juniper Sleeve",
+            "quantity": 2,
+            "unit_price_minor": 4000,
+            "line_total_minor": 8000,
+            "available": true,
+            "issue": null
+          }
+        ],
+        "subtotal_minor": 88000,
+        "discount_minor": 0,
+        "total_minor": 88000,
+        "currency": "USD"
+      }
+    }
+  },
+  "submissions": {
+    "interrupted-successful-submission": {
+      "quote_id": "anonymous-mixed-quote",
+      "fictional_details_id": "first-shopper-delivery",
+      "payment_simulation_id": "simulated-success",
+      "interrupt_first_confirmation": "after_commit_before_browser_delivery",
+      "capture_response_fields": ["order_id", "tracking_link"],
+      "retry": "repeat_identical_submission_from_original_cart"
+    }
+  },
   "conditional_bundle_rules": {
     "synthetic-notebook-sleeve-offer": {
       "synthetic": true,
@@ -142,11 +201,16 @@
     }
   },
   "scenarios": {
-    "FAC-001": ["checkout-shopper-one", "empty-cart", "juniper-notebook", "juniper-sleeve"],
-    "FAC-002": ["checkout-shopper-one", "mixed-cart", "juniper-notebook", "juniper-sleeve", "blank-delivery", "first-shopper-delivery"],
-    "FAC-003": [
-      "checkout-shopper-one", "mixed-cart", "juniper-notebook", "juniper-sleeve",
+    "FAC-001": [
+      "juniper-notebook", "anonymous-empty-cart", "anonymous-two-notebook-cart", "anonymous-one-notebook-cart"
+    ],
+    "FAC-002": [
+      "anonymous-mixed-cart", "juniper-notebook", "juniper-sleeve", "anonymous-mixed-quote",
       "first-shopper-delivery", "simulated-decline", "simulated-success"
+    ],
+    "FAC-003": [
+      "anonymous-mixed-cart", "juniper-notebook", "juniper-sleeve", "anonymous-mixed-quote",
+      "first-shopper-delivery", "simulated-success", "interrupted-successful-submission"
     ],
     "FAC-004": [
       "checkout-shopper-one", "checkout-shopper-two", "mixed-cart", "last-unit-first-cart", "last-unit-second-cart",
@@ -156,6 +220,9 @@
     "FAC-005": [
       "checkout-shopper-one", "mixed-cart", "juniper-notebook", "juniper-sleeve",
       "first-shopper-delivery", "simulated-success", "synthetic-notebook-sleeve-offer"
+    ],
+    "FAC-006": [
+      "checkout-shopper-one", "mixed-cart", "juniper-notebook", "juniper-sleeve", "blank-delivery", "first-shopper-delivery"
     ]
   }
 }

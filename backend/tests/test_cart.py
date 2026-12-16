@@ -1,19 +1,24 @@
 """Verify persistent carts and review binding with the local database."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest import TestCase
 
 import pytest
 import pytest_asyncio
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
-from identity_fixture import fixture_client
+from httpx import ASGITransport, AsyncClient, Cookies
 from pydantic import SecretStr
 from sqlalchemy import insert, select, update
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from api.access.guards import Identity
-from api.access.service import provision_invite
+from api.cart.credential import CART_COOKIE, create_cart
+from api.cart.models import anonymous_cart
 from api.cart.service import read_cart, remove_item, set_quantity
 from api.catalog.models import product
 from api.checkout.quote import issue_quote, validate_quote
@@ -21,10 +26,15 @@ from api.config import Settings
 from api.db import Base
 from api.errors import ApiError
 from api.main import create_app
+from api.orders.models import anonymous_order, anonymous_order_submission
+
+_ORIGIN = "https://testserver"
 
 
-@pytest_asyncio.fixture
-async def cart_app(tmp_path: Path) -> AsyncIterator[FastAPI]:
+@pytest_asyncio.fixture(params=["metadata", "alembic"])
+async def cart_app(
+    tmp_path: Path, request: pytest.FixtureRequest,
+) -> AsyncIterator[FastAPI]:
     """Use a file database and independent transactions for each operation."""
     app = create_app(Settings(
         database_mode="local",
@@ -33,7 +43,12 @@ async def cart_app(tmp_path: Path) -> AsyncIterator[FastAPI]:
     async with app.router.lifespan_context(app):
         async with app.state.session_factory.begin() as database:
             connection = await database.connection()
-            await connection.run_sync(Base.metadata.create_all)
+            if request.param == "alembic":
+                backend_root = Path(__file__).resolve().parents[1]
+                config = Config(toml_file=backend_root / "pyproject.toml")
+                await connection.run_sync(_upgrade_schema, config)
+            else:
+                await connection.run_sync(Base.metadata.create_all)
             await connection.execute(insert(product), [
                 {"id": "laptop", "type": "laptop", "name": "Laptop",
                  "price_minor": 100_000, "currency": "USD", "stock": 4,
@@ -43,6 +58,18 @@ async def cart_app(tmp_path: Path) -> AsyncIterator[FastAPI]:
                  "published": True},
             ])
         yield app
+
+
+def _upgrade_schema(connection: Connection, config: Config) -> None:
+    config.attributes["connection"] = connection
+    command.upgrade(config, "head")
+
+
+def _browser(app: FastAPI, cookies: Cookies | None = None) -> AsyncClient:
+    return AsyncClient(
+        transport=ASGITransport(app=app), base_url=_ORIGIN,
+        headers={"Origin": _ORIGIN}, cookies=cookies,
+    )
 
 
 @pytest.fixture
@@ -59,8 +86,8 @@ async def test_reopen_cart_uses_current_prices_and_stock(sessions):
     """
     check = TestCase()
     async with sessions.begin() as database:
-        owner = await provision_invite(database, "owner@example.test")
-        other = await provision_invite(database, "other@example.test")
+        owner, _ = await create_cart(database)
+        other, _ = await create_cart(database)
         await set_quantity(database, owner, "laptop", 2)
         original = await set_quantity(database, owner, "mouse", 3)
         check.assertEqual(original.total_minor, 207_500)
@@ -132,12 +159,12 @@ async def test_reopen_cart_uses_current_prices_and_stock(sessions):
 
 
 @pytest.mark.asyncio
-async def test_quote_cannot_be_reused_across_owners_or_changes(sessions):
-    """Reject a review when ownership, prices, or the cart change."""
+async def test_quote_cannot_be_reused_across_carts_or_changes(sessions):
+    """FEAT-004 TASK-001 AC-001: bind quotes to cart, revision, price."""
     check = TestCase()
     async with sessions.begin() as database:
-        owner = await provision_invite(database, "owner@example.test")
-        other = await provision_invite(database, "other@example.test")
+        owner, _ = await create_cart(database)
+        other, _ = await create_cart(database)
         await set_quantity(database, owner, "mouse", 1)
         await set_quantity(database, other, "mouse", 1)
         quote = await issue_quote(database, owner)
@@ -189,18 +216,13 @@ async def test_quote_cannot_be_reused_across_owners_or_changes(sessions):
 
 
 @pytest.mark.asyncio
-async def test_authenticated_cart_reopens_after_stock_drop(cart_app, sessions):
+async def test_anonymous_cart_reopens_after_stock_drop(cart_app, sessions):
     """FEAT-004, TASK-001, AC-001: reopen over HTTP and report live stock."""
     check = TestCase()
-    async with sessions.begin() as database:
-        owner = await provision_invite(database, "shopper@example.test")
-    shopper = Identity(role="shopper", shopper_id=owner)
-
     cart_url = "/api/v1/cart"
     item_url = f"{cart_url}/items/laptop"
-    async with fixture_client(cart_app) as anonymous:
-        check.assertEqual((await anonymous.get(cart_url)).status_code, 401)
-    async with fixture_client(cart_app, shopper) as client:
+    async with _browser(cart_app) as client:
+        (await client.post(f"{cart_url}/bootstrap")).raise_for_status()
         invalid = await client.put(item_url, json={"quantity": "2"})
         check.assertEqual(invalid.status_code, 422)
         updated = await client.put(item_url, json={"quantity": 2})
@@ -240,16 +262,18 @@ async def test_authenticated_cart_reopens_after_stock_drop(cart_app, sessions):
 
 @pytest.mark.asyncio
 async def test_cart_persists_across_requests(cart_app, sessions):
-    """FEAT-004 TASK-004: check cart persistence and arithmetic."""
+    """FEAT-004 TASK-001 AC-001: persist a cart only for its browser."""
     check = TestCase()
-    async with sessions.begin() as database:
-        owner = await provision_invite(database, "returning@example.test")
-        identity = Identity(role="shopper", shopper_id=owner)
 
     cart_url = "/api/v1/cart"
     laptop_url = f"{cart_url}/items/laptop"
     mouse_url = f"{cart_url}/items/mouse"
-    async with fixture_client(cart_app, identity) as client:
+    async with _browser(cart_app) as client:
+        bootstrap = await client.post(f"{cart_url}/bootstrap")
+        cookie_header = bootstrap.headers["set-cookie"].lower()
+        for attribute in ("secure", "httponly", "samesite=lax", "path=/"):
+            check.assertIn(attribute, cookie_header)
+        check.assertNotIn("domain=", cookie_header)
         (await client.put(laptop_url, json={"quantity": 2})).raise_for_status()
         mixed = await client.put(mouse_url, json={"quantity": 3})
         check.assertEqual(mixed.status_code, 200)
@@ -271,9 +295,29 @@ async def test_cart_persists_across_requests(cart_app, sessions):
                 check.assertEqual((await client.get(cart_url)).json(),
                                   original)
 
-    async with fixture_client(cart_app) as anonymous:
-        check.assertEqual((await anonymous.get(cart_url)).status_code, 401)
-    async with fixture_client(cart_app, identity) as client:
+        saved_cookies = client.cookies
+        rejected = await client.delete(
+            laptop_url, headers={"Origin": "https://another.example"},
+        )
+        check.assertEqual(rejected.status_code, 403)
+
+    async with sessions.begin() as database:
+        cart_id = await database.scalar(select(anonymous_cart.c.id))
+
+    async with _browser(cart_app) as other:
+        fresh = await other.get(
+            cart_url, params={"cart_id": cart_id},
+            headers={"Cookie": f"{CART_COOKIE}={cart_id}"},
+        )
+        check.assertEqual(fresh.status_code, 409)
+        check.assertNotIn("set-cookie", fresh.headers)
+        fresh = await other.post(f"{cart_url}/bootstrap")
+        check.assertEqual(fresh.status_code, 200)
+        check.assertEqual(fresh.json()["lines"], [])
+        check.assertNotEqual(
+            other.cookies.get(CART_COOKIE), saved_cookies.get(CART_COOKIE),
+        )
+    async with _browser(cart_app, cookies=saved_cookies) as client:
         reopened = await client.get(cart_url)
         check.assertEqual(reopened.status_code, 200)
         check.assertEqual(reopened.json(), original)
@@ -290,3 +334,67 @@ async def test_cart_persists_across_requests(cart_app, sessions):
         quote = await client.post("/api/v1/checkout/quote")
         check.assertEqual(quote.status_code, 409)
         check.assertEqual(quote.json()["fields"], {"cart": "empty"})
+
+
+@pytest.mark.asyncio
+async def test_overlapping_first_visits_cannot_replace_saved_cart(cart_app):
+    """FEAT-004 TASK-001 AC-001: first visits cannot orphan a saved line."""
+    check = TestCase()
+    cart_url = "/api/v1/cart"
+    bootstrap_url = f"{cart_url}/bootstrap"
+    item_url = f"{cart_url}/items/laptop"
+    async with _browser(cart_app) as browser:
+        first, second, premature_write = await asyncio.gather(
+            browser.get(cart_url), browser.get(cart_url),
+            browser.put(item_url, json={"quantity": 2}),
+        )
+        for response in (first, second, premature_write):
+            check.assertEqual(response.status_code, 409)
+            check.assertEqual(response.json()["code"],
+                              "cart_bootstrap_required")
+            check.assertNotIn("set-cookie", response.headers)
+        denied = await browser.post(
+            bootstrap_url, headers={"Origin": "https://another.example"},
+        )
+        check.assertEqual(denied.status_code, 403)
+        (await browser.post(bootstrap_url)).raise_for_status()
+        credential = browser.cookies.get(CART_COOKIE)
+        saved = await browser.put(item_url, json={"quantity": 2})
+        check.assertEqual(saved.raise_for_status().json()["revision"], 1)
+        rechecked = await browser.post(bootstrap_url)
+        check.assertEqual(rechecked.raise_for_status().json(), saved.json())
+        check.assertEqual(browser.cookies.get(CART_COOKIE), credential)
+
+
+@pytest.mark.asyncio
+async def test_submission_keys_are_cart_scoped(sessions):
+    """FEAT-004 TASK-001 AC-001: enforce placement scope without accounts."""
+    async with sessions.begin() as database:
+        first_cart, _ = await create_cart(database)
+        second_cart, _ = await create_cart(database)
+        third_cart, _ = await create_cart(database)
+        for index, cart_id in enumerate(
+            (first_cart, second_cart, third_cart, first_cart),
+        ):
+            await database.execute(insert(anonymous_order).values(
+                id=f"order-{index}", cart_id=cart_id, status="Placed",
+                tracking_verifier="a" * 64, fictional_details={},
+                currency="USD", subtotal_minor=2500, discount_minor=0,
+                total_minor=2500,
+            ))
+        for index, cart_id in enumerate((first_cart, second_cart)):
+            await database.execute(insert(anonymous_order_submission).values(
+                cart_id=cart_id, key_hash="b" * 64, request_hash="c" * 64,
+                order_id=f"order-{index}", confirmation_ciphertext=b"fixture",
+            ))
+
+    for key_hash, order_id in (("b" * 64, "order-3"), ("e" * 64, "order-2")):
+        with pytest.raises(IntegrityError):
+            async with sessions.begin() as database:
+                await database.execute(
+                    insert(anonymous_order_submission).values(
+                        cart_id=first_cart, key_hash=key_hash,
+                        request_hash="d" * 64, order_id=order_id,
+                        confirmation_ciphertext=b"fixture",
+                    )
+                )

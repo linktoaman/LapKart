@@ -10,7 +10,9 @@ import Checkout from '../Checkout.jsx';
 import CheckoutReview from '../CheckoutReview.jsx';
 import Confirmation from '../Confirmation.jsx';
 
-jest.mock('../../api/client.js', () => ({ __esModule: true, default: jest.fn() }));
+jest.mock('../../api/client.js', () => ({
+  ...jest.requireActual('../../api/client.js'), __esModule: true, default: jest.fn(),
+}));
 
 const cartPath = '/api/v1/cart';
 const quotePath = '/api/v1/checkout/quote';
@@ -35,6 +37,10 @@ const cart = {
 };
 const emptyCart = {
   ...cart, lines: [], currency: null, subtotal_minor: 0, total_minor: 0, revision: 2,
+};
+const confirmation = {
+  status: 'Placed', order_id: orderId, receipt: cart, fictional_details: fictionalDetails,
+  tracking_link: `/orders/${orderId}#credential=${'s'.repeat(43)}`,
 };
 
 let dom;
@@ -68,16 +74,12 @@ beforeEach(async () => {
   root = createRoot(document.getElementById('root'));
   readCart = jest.fn().mockResolvedValue(cart);
   issueQuote = jest.fn().mockResolvedValue({ ...cart, quote_reference: 'quote-1' });
-  placeOrder = jest.fn().mockResolvedValue({ status: 'Placed', order_id: orderId });
+  placeOrder = jest.fn().mockResolvedValue(confirmation);
   request.mockImplementation(async (path, options) => {
     switch (path) {
       case cartPath: return readCart(options);
       case quotePath: return issueQuote(options);
       case orderPath: return placeOrder(options);
-      case `/api/v1/orders/${orderId}`: return {
-        ...cart, id: orderId, status: 'Placed', final_total_minor: cart.total_minor,
-        fictional_details: fictionalDetails,
-      };
       case '/api/v1/products/mouse': return { name: 'Mouse', images: [] };
       default: throw new Error(`Unexpected API request: ${path}`);
     }
@@ -168,7 +170,7 @@ test('requires fictional details and reviews only server totals', async () => {
   expect(placeOrder).not.toHaveBeenCalled();
 });
 
-/** FEAT-004 TASK-004: verify decline, preserved review, and confirmation. */
+/** FEAT-004 TASK-003 AC-003: Preserve the review and use a fresh key after a decline. */
 test('retries a simulated decline without rebuilding the cart', async () => {
   placeOrder.mockRejectedValueOnce(conflict('simulated_decline'));
   await render();
@@ -197,9 +199,10 @@ test('retries a simulated decline without rebuilding the cart', async () => {
   expect(document.querySelector('nav a[href="/cart"]').textContent).toBe('Cart (0)');
 });
 
-/** FEAT-004 TASK-004: verify duplicate suppression and safe same-key recovery. */
+/** FEAT-004 TASK-003 AC-003: Replay the immutable submission after uncertainty. */
 test('resends the exact order and key after an unconfirmed response', async () => {
-  placeOrder.mockRejectedValueOnce(new Error('Response lost'));
+  placeOrder.mockRejectedValueOnce(new Error('Response lost'))
+    .mockRejectedValueOnce(conflict('cart_bootstrap_required'));
   await render();
   await reviewSample();
   const submit = button('Place simulated order');
@@ -213,13 +216,30 @@ test('resends the exact order and key after an unconfirmed response', async () =
   expect(document.querySelector('a[href="/checkout"]')).toBeNull();
 
   readCart.mockResolvedValue(emptyCart);
+  const readsBeforeRetry = readCart.mock.calls.length;
   await click(button('Check order status'));
   expect(placeOrder).toHaveBeenCalledTimes(2);
-  const [initial, replay] = placeOrder.mock.calls.map(([options]) => options);
+  expect(readCart).toHaveBeenCalledTimes(readsBeforeRetry);
+  expect(document.querySelector('[aria-label="Fictional details"]').textContent)
+    .toContain(fictionalDetails.customer_name);
+  await click(button('Check order status'));
+  expect(placeOrder).toHaveBeenCalledTimes(3);
+  const [initial, rejected, replay] = placeOrder.mock.calls.map(([options]) => options);
   expect(initial.headers['Idempotency-Key']).toEqual(expect.any(String));
-  expect(replay.headers).toEqual(initial.headers);
-  expect(replay.body).toBe(initial.body);
+  [rejected, replay].forEach((retry) => {
+    expect(retry.headers).toEqual(initial.headers);
+    expect(retry.body).toBe(initial.body);
+  });
   expect(document.querySelector('h1').textContent).toBe('Simulated order placed');
+  expect(document.querySelector('[aria-label="Purchased items"]').textContent).toContain('Mouse');
+  expect(request.mock.calls.map(([path]) => path)).not.toContain(`/api/v1/orders/${orderId}`);
+});
+
+/** FEAT-004 TASK-003 AC-003: A standalone confirmation URL cannot recover the private receipt. */
+test('does not look up or show a private receipt in a fresh confirmation view', async () => {
+  await render(`/orders/${orderId}/confirmation`);
+  expect(document.querySelector('[aria-label="Purchased items"]')).toBeNull();
+  expect(request.mock.calls.every(([path]) => path === cartPath)).toBe(true);
 });
 
 /** FEAT-004 TASK-004: verify stale quotes and stock rejection require review. */

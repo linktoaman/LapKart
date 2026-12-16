@@ -19,6 +19,12 @@ class SetQuantity(BaseModel):
     quantity: Annotated[int, Field(strict=True, gt=0)]
 
 
+class QuoteRequest(BaseModel):
+    """Accept an empty object, never client cart IDs, prices, or totals."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class CartLine(BaseModel):
     """Price a line in the cart currency or explain why it is unavailable."""
 

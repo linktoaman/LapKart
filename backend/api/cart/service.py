@@ -1,49 +1,67 @@
 """Store cart quantities and calculate prices from the current catalog."""
 
-from sqlalchemy import case, delete, insert, select, update
+from sqlalchemy import Column, case, delete, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.cart.models import cart, cart_item
+from api.cart.models import anonymous_cart as cart
+from api.cart.models import anonymous_cart_item as cart_item
+from api.cart.models import cart as legacy_cart
+from api.cart.models import cart_item as legacy_cart_item
 from api.cart.schemas import CartBreakdown, CartLine, LineIssue
 from api.catalog.models import product
+from api.db import lock_revision
 from api.errors import ApiError
 
 OFFER_POLICY_VERSION = "disabled-v1"
 
 
 async def lock_cart(database: AsyncSession, shopper_id: str) -> None:
-    """Create the cart if needed and serialize this shopper's writers."""
+    """Retain locking for the unmigrated, identity-guarded checkout."""
     insert_cart = (
         sqlite_insert if database.get_bind().dialect.name == "sqlite"
         else postgres_insert
     )
     await database.execute(
-        insert_cart(cart).values(shopper_id=shopper_id)
-        .on_conflict_do_nothing(index_elements=[cart.c.shopper_id])
+        insert_cart(legacy_cart).values(shopper_id=shopper_id)
+        .on_conflict_do_nothing(index_elements=[legacy_cart.c.shopper_id])
     )
     await database.execute(
-        select(cart.c.revision).where(cart.c.shopper_id == shopper_id)
+        select(legacy_cart.c.revision)
+        .where(legacy_cart.c.shopper_id == shopper_id)
         .with_for_update()
     )
 
 
-async def _cart_rows(database: AsyncSession, shopper_id: str) -> list[Row]:
+async def lock_anonymous_cart(database: AsyncSession, cart_id: str) -> None:
+    """Serialize writers without creating a cart from a caller's ID."""
+    revision = await lock_revision(
+        database, cart.c.id, cart_id, cart.c.revision,
+    )
+    if revision is None:
+        raise ApiError(404)
+
+
+async def _cart_rows(
+    database: AsyncSession, scope_id: str, cart_key: Column, item_key: Column,
+) -> list[Row]:
+    header = cart_key.table
+    items = item_key.table
     statement = (
         select(
-            cart.c.revision, cart.c.currency.label("cart_currency"),
-            cart_item.c.product_id, cart_item.c.quantity,
+            header.c.revision, header.c.currency.label("cart_currency"),
+            items.c.product_id, items.c.quantity,
             product.c.name, product.c.price_minor, product.c.currency,
             product.c.stock,
         )
-        .select_from(cart.outerjoin(cart_item).outerjoin(
+        .select_from(header.outerjoin(items, cart_key == item_key).outerjoin(
             product,
-            (cart_item.c.product_id == product.c.id) & product.c.published,
+            (items.c.product_id == product.c.id) & product.c.published,
         ))
-        .where(cart.c.shopper_id == shopper_id)
-        .order_by(cart_item.c.product_id)
+        .where(cart_key == scope_id)
+        .order_by(items.c.product_id)
     )
     return list((await database.execute(statement)).all())
 
@@ -90,10 +108,27 @@ def _price_line(row: Row, issue: LineIssue | None) -> CartLine:
 
 
 async def cart_snapshot(
-    database: AsyncSession, shopper_id: str,
+    database: AsyncSession, cart_id: str,
 ) -> tuple[CartBreakdown, list[dict[str, str]]]:
     """Price the cart and capture item conflicts from the same rows."""
-    rows = await _cart_rows(database, shopper_id)
+    rows = await _cart_rows(database, cart_id, cart.c.id, cart_item.c.cart_id)
+    return _price_cart_rows(rows)
+
+
+async def legacy_cart_snapshot(
+    database: AsyncSession, shopper_id: str,
+) -> tuple[CartBreakdown, list[dict[str, str]]]:
+    """Price only historical account rows for guarded legacy placement."""
+    rows = await _cart_rows(
+        database, shopper_id, legacy_cart.c.shopper_id,
+        legacy_cart_item.c.shopper_id,
+    )
+    return _price_cart_rows(rows)
+
+
+def _price_cart_rows(
+    rows: list[Row],
+) -> tuple[CartBreakdown, list[dict[str, str]]]:
     currency = rows[0].cart_currency if rows else None
     lines = []
     conflicts = []
@@ -122,10 +157,10 @@ async def cart_snapshot(
 
 
 async def read_cart(
-    database: AsyncSession, shopper_id: str,
+    database: AsyncSession, cart_id: str,
 ) -> CartBreakdown:
     """Read revision, lines, and current catalog prices in one snapshot."""
-    breakdown, _ = await cart_snapshot(database, shopper_id)
+    breakdown, _ = await cart_snapshot(database, cart_id)
     return breakdown
 
 
@@ -149,54 +184,79 @@ async def _check_increase(
 
 
 async def set_quantity(
+    database: AsyncSession, cart_id: str, product_id: str, quantity: int,
+) -> CartBreakdown:
+    """Set a line without reserving stock or blocking reductions."""
+    await lock_anonymous_cart(database, cart_id)
+    return await _set_locked_quantity(
+        database, cart_id, product_id, quantity, cart.c.id,
+        cart_item.c.cart_id,
+    )
+
+
+async def set_legacy_quantity(
     database: AsyncSession, shopper_id: str, product_id: str, quantity: int,
 ) -> CartBreakdown:
-    """Set the owned line without reserving stock or blocking reductions."""
+    """Set up a historical account cart without using public cart routes."""
     await lock_cart(database, shopper_id)
-    rows = await _cart_rows(database, shopper_id)
+    return await _set_locked_quantity(
+        database, shopper_id, product_id, quantity, legacy_cart.c.shopper_id,
+        legacy_cart_item.c.shopper_id,
+    )
+
+
+async def _set_locked_quantity(
+    database: AsyncSession, scope_id: str, product_id: str, quantity: int,
+    cart_key: Column, item_key: Column,
+) -> CartBreakdown:
+    rows = await _cart_rows(database, scope_id, cart_key, item_key)
     currency = rows[0].cart_currency
     current = next(
         (row.quantity for row in rows if row.product_id == product_id), 0,
     )
     if quantity == current:
-        return await read_cart(database, shopper_id)
+        return _price_cart_rows(rows)[0]
     if quantity > current:
         currency = await _check_increase(
             database, currency, product_id, quantity,
         )
+    items = item_key.table
     if current:
-        await database.execute(update(cart_item).where(
-            cart_item.c.shopper_id == shopper_id,
-            cart_item.c.product_id == product_id,
+        await database.execute(update(items).where(
+            item_key == scope_id,
+            items.c.product_id == product_id,
         ).values(quantity=quantity))
     else:
-        await database.execute(insert(cart_item).values(
-            shopper_id=shopper_id, product_id=product_id, quantity=quantity,
+        await database.execute(insert(items).values(
+            {item_key: scope_id, items.c.product_id: product_id,
+             items.c.quantity: quantity},
         ))
+    header = cart_key.table
     await database.execute(
-        update(cart).where(cart.c.shopper_id == shopper_id)
-        .values(revision=cart.c.revision + 1, currency=currency)
+        update(header).where(cart_key == scope_id)
+        .values(revision=header.c.revision + 1, currency=currency)
     )
-    return await read_cart(database, shopper_id)
+    rows = await _cart_rows(database, scope_id, cart_key, item_key)
+    return _price_cart_rows(rows)[0]
 
 
 async def remove_item(
-    database: AsyncSession, shopper_id: str, product_id: str,
+    database: AsyncSession, cart_id: str, product_id: str,
 ) -> CartBreakdown:
     """Remove even a missing or unpublished line without changing stock."""
-    await lock_cart(database, shopper_id)
+    await lock_anonymous_cart(database, cart_id)
     result = await database.execute(delete(cart_item).where(
-        cart_item.c.shopper_id == shopper_id,
+        cart_item.c.cart_id == cart_id,
         cart_item.c.product_id == product_id,
     ).returning(cart_item.c.product_id))
     if result.scalar_one_or_none() is not None:
         has_items = select(cart_item.c.product_id).where(
-            cart_item.c.shopper_id == shopper_id,
+            cart_item.c.cart_id == cart_id,
         ).exists()
         await database.execute(
-            update(cart).where(cart.c.shopper_id == shopper_id).values(
+            update(cart).where(cart.c.id == cart_id).values(
                 revision=cart.c.revision + 1,
                 currency=case((has_items, cart.c.currency), else_=None),
             )
         )
-    return await read_cart(database, shopper_id)
+    return await read_cart(database, cart_id)

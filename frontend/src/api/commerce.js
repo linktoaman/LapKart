@@ -2,6 +2,7 @@ import request, { ApiError } from './client.js';
 
 const cartPath = '/api/v1/cart';
 const checkoutPath = '/api/v1/checkout';
+const bootstrapLock = 'lapkart:cart-bootstrap';
 
 function write(path, method, signal, payload, key) {
   const headers = {};
@@ -14,8 +15,35 @@ function write(path, method, signal, payload, key) {
   return request(path, { method, headers, signal, body: JSON.stringify(payload) });
 }
 
+async function loadCart(signal) {
+  try {
+    return await request(cartPath, { signal });
+  } catch (error) {
+    if (error.code !== 'cart_bootstrap_required') {
+      throw error;
+    }
+  }
+
+  const locks = globalThis.navigator?.locks;
+  if (!locks) {
+    throw new ApiError('This browser cannot safely start a cart. Use a secure storefront.');
+  }
+  return locks.request(bootstrapLock, { signal }, async () => {
+    try {
+      return await request(cartPath, { signal });
+    } catch (error) {
+      if (error.code !== 'cart_bootstrap_required') {
+        throw error;
+      }
+    }
+    signal?.throwIfAborted();
+    await write(`${cartPath}/bootstrap`, 'POST');
+    return request(cartPath, { signal });
+  });
+}
+
 export async function readCart(signal) {
-  const cart = await request(cartPath, { signal });
+  const cart = await loadCart(signal);
   if (!Array.isArray(cart?.lines)) {
     throw new ApiError('LapKart returned an unexpected cart.');
   }
@@ -35,10 +63,15 @@ export function quoteCart(signal) {
 
 export async function placeOrder({ key, payload }, signal) {
   const order = await write(`${checkoutPath}/orders`, 'POST', signal, payload, key);
-  if (order?.status !== 'Placed' || typeof order.order_id !== 'string' || !order.order_id) {
+  const prefix = `/orders/${order?.order_id}#credential=`;
+  const link = order?.tracking_link;
+  if (order?.status !== 'Placed' || typeof order.order_id !== 'string'
+      || !/^[A-Za-z0-9_-]+$/.test(order.order_id) || !Array.isArray(order.receipt?.lines)
+      || !order.fictional_details || typeof link !== 'string' || !link.startsWith(prefix)
+      || link.length !== prefix.length + 43 || !/^[A-Za-z0-9_-]{43}$/.test(link.slice(prefix.length))) {
     throw new ApiError('LapKart returned an unexpected order acknowledgement.');
   }
-  return order.order_id;
+  return order;
 }
 
 export function itemMessage(issue, allowedQuantity) {

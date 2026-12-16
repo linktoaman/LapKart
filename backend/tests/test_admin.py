@@ -8,8 +8,8 @@ from unittest import TestCase
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from httpx import AsyncClient, Response
-from identity_fixture import fixture_client
+from httpx import AsyncClient
+from identity_fixture import fixture_client, seed_historical_order
 from PIL import Image
 from pydantic import SecretStr
 from sqlalchemy import select, text
@@ -54,14 +54,19 @@ async def app(tmp_path: Path) -> AsyncIterator[FastAPI]:
 
 
 @pytest_asyncio.fixture
+async def shopper_id(app: FastAPI) -> str:
+    """Create a historical shopper for isolated receipt regression tests."""
+    async with app.state.session_factory.begin() as database:
+        return await provision_invite(database, "shopper@example.test")
+
+
+@pytest_asyncio.fixture
 async def clients(
-    app: FastAPI,
+    app: FastAPI, shopper_id: str,
 ) -> AsyncIterator[tuple[AsyncClient, AsyncClient]]:
     """Exercise both commerce roles without enabling retired sign-in."""
-    async with app.state.session_factory.begin() as database:
-        owner = await provision_invite(database, "shopper@example.test")
     staff = Identity(role="admin", staff_subject=_SUBJECT)
-    buyer = Identity(role="shopper", shopper_id=owner)
+    buyer = Identity(role="shopper", shopper_id=shopper_id)
     async with (
         fixture_client(app, staff) as admin,
         fixture_client(app, buyer) as shopper,
@@ -79,27 +84,15 @@ async def _create(admin: AsyncClient, kind: str = "accessory") -> dict:
     return response.json()
 
 
-async def _quote(shopper: AsyncClient, quantity: int) -> dict:
-    cart = await shopper.put(
-        f"{_API}/cart/items/accessory", json={"quantity": quantity},
-    )
-    cart.raise_for_status()
-    quote = await shopper.post(f"{_API}/checkout/quote", json={})
-    return {
-        "quote_reference": quote.raise_for_status().json()["quote_reference"],
-        "fictional_details": {
-            "customer_name": "Avery Example", "street": "42 Fictional Lane",
-            "city": "Sample City", "postal_code": "00000",
-        },
-        "simulated_outcome": "success",
-    }
-
-
-async def _place(shopper: AsyncClient, payload: dict) -> Response:
-    return await shopper.post(
-        f"{_API}/checkout/orders", json=payload,
-        headers={"Idempotency-Key": "admin-regression-checkout"},
-    )
+async def _seed_order(app: FastAPI, shopper_id: str, quantity: int) -> str:
+    async with app.state.session_factory.begin() as database:
+        return await seed_historical_order(
+            database, shopper_id, "accessory", quantity, {
+                "customer_name": "Avery Example",
+                "street": "42 Fictional Lane",
+                "city": "Sample City", "postal_code": "00000",
+            },
+        )
 
 
 async def _get(client: AsyncClient, path: str, **kwargs) -> dict | list:
@@ -125,7 +118,9 @@ async def _events(app: FastAPI, resource_type: str) -> list:
 
 
 @pytest.mark.asyncio
-async def test_storefront_edits_and_unpublish_preserve_receipt(clients):
+async def test_storefront_edits_and_unpublish_preserve_receipt(
+    app, clients, shopper_id,
+):
     """FEAT-006/TASK-003/AC-003: propagate edits but keep order totals."""
     admin, shopper = clients
     for kind in ("laptop", "accessory"):
@@ -135,9 +130,7 @@ async def test_storefront_edits_and_unpublish_preserve_receipt(clients):
         )
         _CHECK.assertEqual([item["id"] for item in catalog["items"]], [kind])
 
-    placed = await _place(shopper, await _quote(shopper, 2))
-    _CHECK.assertEqual(placed.status_code, 201, placed.text)
-    order_id = placed.json()["order_id"]
+    order_id = await _seed_order(app, shopper_id, 2)
     order_path = f"{_ORDERS}/{order_id}"
     receipt = await _get(shopper, order_path)
     _CHECK.assertEqual(receipt["final_total_minor"], 5000)
@@ -222,12 +215,13 @@ async def test_rejected_catalog_writes_change_nothing(app, clients):
 
 
 @pytest.mark.asyncio
-async def test_status_transitions_and_audit_propagate_atomically(app, clients):
+async def test_status_transitions_and_audit_propagate_atomically(
+    app, clients, shopper_id,
+):
     """FEAT-006/TASK-003/AC-003: reopen tracking with a stable receipt."""
     admin, shopper = clients
     await _create(admin)
-    placed = await _place(shopper, await _quote(shopper, 1))
-    order_id = placed.raise_for_status().json()["order_id"]
+    order_id = await _seed_order(app, shopper_id, 1)
     detail = f"{_ADMIN}/orders/{order_id}"
     status_path = f"{detail}/status"
     tracking = f"{_ORDERS}/{order_id}"
