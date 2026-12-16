@@ -26,6 +26,7 @@ from api.access.providers import (
 from api.access.service import new_secret
 from api.config import Settings
 from api.main import create_app
+from storefront_seed import seed_storefront
 
 
 E2E_ROOT = Path(__file__).resolve().parents[1]
@@ -95,6 +96,7 @@ async def seeded_lifespan(application):
     SEEDED_LINKS.mkdir()
     async with app_lifespan(application):
         async with application.state.session_factory.begin() as database:
+            await seed_storefront(database)
             for record, values in SEED['invites'].items():
                 if record in records:
                     await database.execute(insert(invite).values(**values))

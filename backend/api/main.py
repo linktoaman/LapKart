@@ -20,6 +20,7 @@ from api.access.config import AccessSettings
 from api.access.providers import AccessProviders
 from api.access.router import router as access_router
 from api.access.router import staff_browser_error_response
+from api.catalog.router import router as catalog_router
 from api.config import Settings
 from api.db import build_engine
 from api.errors import (
@@ -27,6 +28,7 @@ from api.errors import (
     handle_validation_error,
     internal_error_response,
 )
+from api.media.service import LocalMediaStorage, MediaSettings, MediaStorage
 
 _request_logger = logging.getLogger("uvicorn.error.lapkart")
 
@@ -56,7 +58,8 @@ class _RequestTelemetry:
                 headers = MutableHeaders(scope=message)
                 headers["X-Correlation-ID"] = correlation_id
                 if scope["path"].startswith("/api/v1/"):
-                    headers["Cache-Control"] = "no-store"
+                    if headers.get("Cache-Control") != "private, no-store":
+                        headers["Cache-Control"] = "no-store"
                     headers.setdefault("Referrer-Policy", "no-referrer")
             await send(message)
             if is_response_start:
@@ -111,6 +114,7 @@ class HealthResponse(BaseModel):
 
 api_v1 = APIRouter(prefix="/api/v1")
 api_v1.include_router(access_router)
+api_v1.include_router(catalog_router)
 
 
 async def health() -> HealthResponse:
@@ -123,6 +127,7 @@ def create_app(
     *,
     access_settings: AccessSettings | None = None,
     access_providers: AccessProviders | None = None,
+    media_storage: MediaStorage | None = None,
 ) -> FastAPI:
     """Create the API with shared transactions and safe request telemetry."""
     runtime = settings if settings is not None else Settings()
@@ -150,6 +155,11 @@ def create_app(
         redoc_url=None,
         openapi_url="/api/openapi.json" if runtime.api_docs_enabled else None,
     )
+    if media_storage is None and runtime.database_mode == "local":
+        local_root = MediaSettings().local_root
+        if local_root is not None:
+            media_storage = LocalMediaStorage(local_root)
+    application.state.media_storage = media_storage
     application.state.access_settings = (
         access_settings if access_settings is not None else AccessSettings()
     )
