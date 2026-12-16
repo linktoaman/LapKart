@@ -13,7 +13,9 @@ const adminProducts = '/api/v1/admin/products';
 const adminProduct = `${adminProducts}/${productId}`;
 const adminOrder = `/api/v1/admin/orders/${orderId}`;
 const statusPath = `${adminOrder}/status`;
-const orderPath = `/orders/${orderId}`;
+const credential = 's'.repeat(43);
+const trackingApi = `/api/v1/orders/${orderId}/tracking`;
+const orderPath = `/orders/${orderId}#credential=${credential}`;
 const reason = 'Corrected a simulated scan';
 const initialListing = {
   id: productId, name: 'Original Sleeve', type: 'accessory', published: true,
@@ -40,7 +42,7 @@ let revision;
 let writes;
 let corrections;
 
-function mockFetch(path, { method, body }) {
+function mockFetch(path, { method, body, headers }) {
   if (path === adminProducts && method === 'GET') return Response.json([listing]);
   if (path === '/api/v1/admin/product-spec-fields') {
     return Response.json({
@@ -73,7 +75,9 @@ function mockFetch(path, { method, body }) {
     return Response.json({ ...receipt, status_version: revision, correction_history: corrections });
   }
   if (path === `/api/v1/products/${productId}`) return Response.json(listing);
-  if (path === `/api/v1${orderPath}`) return Response.json(receipt);
+  if (path === trackingApi && headers.get('X-Tracking-Credential') === credential) {
+    return Response.json(receipt);
+  }
   return Response.json({ code: 'not_found' }, { status: 404 });
 }
 

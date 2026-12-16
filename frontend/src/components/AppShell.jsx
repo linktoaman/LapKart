@@ -12,16 +12,27 @@ function CompareLink() {
 function CartProvider({ children }) {
   const cart = useCartState();
   const { orderId } = cart.checkout;
+  const { pathname } = useLocation();
   const navigate = useNavigate();
+  const previousPath = useRef(pathname);
   const showConfirmation = useEffectEvent((id) => {
     navigate(`${orderRoute(id)}/confirmation`, { replace: true });
   });
+  const dismissConfirmation = useEffectEvent((id) => cart.dismissConfirmation(id));
 
   useEffect(() => {
     if (orderId) {
       showConfirmation(orderId);
     }
   }, [orderId]);
+
+  useEffect(() => {
+    const confirmationPath = orderId && `${orderRoute(orderId)}/confirmation`;
+    if (confirmationPath && previousPath.current === confirmationPath && pathname !== confirmationPath) {
+      dismissConfirmation(orderId);
+    }
+    previousPath.current = pathname;
+  }, [orderId, pathname]);
 
   return <CartContext value={cart}>{children}</CartContext>;
 }
@@ -88,9 +99,14 @@ export default function AppShell({ children }) {
 }
 
 function ShellLayout({ mainRef, children }) {
+  function skipToMain(event) {
+    event.preventDefault();
+    mainRef.current?.focus();
+  }
+
   return (
     <div className="app-shell">
-      <a className="skip-link" href="#main-content">Skip to main content</a>
+      <a className="skip-link" href="#main-content" onClick={skipToMain}>Skip to main content</a>
       <header className="topbar">
         <div className="container topbar-inner">
           <Brand />

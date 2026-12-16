@@ -586,8 +586,9 @@ test('reloads the saved tracking status and shows purchase snapshots', async () 
       postal_code: '00000',
     },
   };
-  const detailPath = `/api/v1/orders/${order.id}`;
-  const trackingPath = `/orders/${order.id}`;
+  const credential = 's'.repeat(43);
+  const detailPath = `/api/v1/orders/${order.id}/tracking`;
+  const trackingPath = `/orders/${order.id}#credential=${credential}`;
   fetchCommerce.mockImplementation(async (path) => {
     if (path === detailPath) {
       return Response.json(order);
@@ -624,20 +625,20 @@ test('reloads the saved tracking status and shows purchase snapshots', async () 
   expect(detailReads.at(-1)[1]).toEqual(expect.objectContaining({
     method: 'GET', credentials: 'same-origin', cache: 'no-store',
   }));
+  expect(detailReads.map(([, { headers }]) => headers.get('X-Tracking-Credential')))
+    .toEqual([credential, credential, credential]);
 });
 
-test('shows shopper orders, retries detail reads, and presents a neutral not-found state', async () => {
+/** FEAT-005/TASK-002/AC-002: Retry private tracking and show the invalid-link message. */
+test('requires a private tracking link and retries a temporary tracking failure', async () => {
   const orderId = 'not-available';
-  const detailPath = `/api/v1/orders/${orderId}`;
+  const trackingPath = `/orders/${orderId}#credential=${'t'.repeat(43)}`;
+  const detailPath = `/api/v1/orders/${orderId}/tracking`;
+  const invalidLinkMessage = 'A valid tracking link is required.';
   const getOrder = jest.fn()
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(new Response(null, { status: 404 }));
   fetchCommerce.mockImplementation(async (path) => {
-    if (path === '/api/v1/orders') {
-      return Response.json([
-        { id: orderId, status: 'Packed', currency: 'USD', final_total_minor: 2500 },
-      ]);
-    }
     if (path === detailPath) {
       return getOrder();
     }
@@ -645,16 +646,17 @@ test('shows shopper orders, retries detail reads, and presents a neutral not-fou
   });
 
   await openPreview('/orders');
-  expect(document.querySelector('h1').textContent).toBe('My orders');
-  expect(document.querySelector('main li').textContent).toMatch(/not-available.*Packed.*\$25\.00/);
-  await clickMainLink(`Track order ${orderId}`);
+  expect(document.querySelector('h1').textContent).toBe('Track order');
+  expect(document.querySelector('main [role="status"]').textContent).toBe(invalidLinkMessage);
+  expect(fetchCommerce.mock.calls.some(([path]) => path.startsWith('/api/v1/orders'))).toBe(false);
+
+  await openPreview(trackingPath);
   expect(document.querySelector('main [role="status"]').textContent)
     .toBe('We could not load order information. Please try again.');
   await act(async () => checkoutButton('Retry').click());
-  expect(document.querySelector('main [role="status"]').textContent).toBe('Order not found.');
+  expect(getOrder).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('main [role="status"]').textContent).toBe(invalidLinkMessage);
   expect(document.querySelector('[aria-label="Purchased items"]')).toBeNull();
-  await clickMainLink('Back to my orders');
-  expect(document.querySelector('h1').textContent).toBe('My orders');
 });
 
 const adminSpecFieldsPath = '/api/v1/admin/product-spec-fields';
