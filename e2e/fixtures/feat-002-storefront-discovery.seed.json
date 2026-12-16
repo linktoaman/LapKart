@@ -296,7 +296,17 @@
     }
   },
   "scenarios": {
-    "FAC-001": ["dell-meadow-14", "hp-harbor-14", "northstar-docklet", "offer-apple-everyday-work", "apple-drift-13", "meadow-front", "docklet-front"],
+    "FAC-001": [
+      "dell-meadow-14",
+      "meadow-front",
+      "hp-harbor-14",
+      "northstar-docklet",
+      "docklet-front",
+      "offer-apple-everyday-work",
+      "apple-drift-13",
+      "dell-meadow-studio-16",
+      "dell-meadow-go-13"
+    ],
     "FAC-002": ["dell-meadow-14", "northstar-docklet", "meadow-front", "docklet-front"],
     "FAC-003": ["dell-meadow-14", "dell-meadow-studio-16", "dell-meadow-go-13", "hp-harbor-14", "meadow-front"],
     "FAC-004": ["dell-meadow-14", "dell-meadow-studio-16", "dell-meadow-go-13", "asus-field-15", "meadow-front"]
