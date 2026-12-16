@@ -1,4 +1,4 @@
-"""Cover rule boundaries and the protected catalog read contracts."""
+"""Cover rule boundaries and the public catalog read contracts."""
 
 from collections.abc import AsyncIterator
 from unittest import TestCase
@@ -10,8 +10,6 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import insert, update
 
-from api.access.guards import require_listing
-from api.access.service import Identity
 from api.catalog.models import product
 from api.catalog.schemas import ProductSpecs
 from api.compatibility.rules import (
@@ -108,13 +106,8 @@ def test_only_the_selected_checks_are_required() -> None:
 
 @pytest_asyncio.fixture
 async def catalog_client() -> AsyncIterator[CatalogClient]:
-    """Build a small published catalog and bypass only the session check."""
+    """Build a small catalog and provide a fresh, unauthenticated client."""
     app = create_app(Settings(database_url=SecretStr("sqlite://")))
-
-    async def listing_identity() -> Identity:
-        return Identity("shopper")
-
-    app.dependency_overrides[require_listing] = listing_identity
     try:
         async with app.router.lifespan_context(app):
             async with app.state.session_factory.begin() as database:
@@ -149,7 +142,10 @@ async def catalog_client() -> AsyncIterator[CatalogClient]:
 async def test_compare_aligns_published_products(
     catalog_client: CatalogClient, ids: list[str],
 ) -> None:
-    """Preserve request ordering, mixed availability, and minor prices."""
+    """f5624adb5718425c9678aa395e87cdfb TASK-001 AC-001.
+
+    Align prices and unavailable specs in selection order without a session.
+    """
     _, client = catalog_client
     response = await client.get("/api/v1/compare", params={"ids": ids})
     check = TestCase()
@@ -182,7 +178,10 @@ async def test_compare_aligns_published_products(
 async def test_compare_rejects_invalid_selections(
     catalog_client: CatalogClient, query: str, status: int,
 ) -> None:
-    """Reject malformed, oversized, duplicate, or nonpublic selections."""
+    """f5624adb5718425c9678aa395e87cdfb TASK-001 AC-001.
+
+    Keep selection validation active without a session.
+    """
     _, client = catalog_client
     response = await client.get(f"/api/v1/compare?{query}")
     TestCase().assertEqual(response.status_code, status)
@@ -192,7 +191,10 @@ async def test_compare_rejects_invalid_selections(
 async def test_compatibility_uses_approved_rules_and_current_specs(
     catalog_client: CatalogClient,
 ) -> None:
-    """Return an explanation only while a published candidate passes."""
+    """f5624adb5718425c9678aa395e87cdfb TASK-001 AC-001.
+
+    Return an approved reason without a session only while specs match.
+    """
     app, client = catalog_client
     url = "/api/v1/products/first/compatible-accessories"
     reason = "Within the accessory width limit."
@@ -213,14 +215,16 @@ async def test_compatibility_uses_approved_rules_and_current_specs(
     ]
     check.assertEqual(response.json(), matches)
 
-    for changes, expected in (
-        ({"max_width_mm": None}, []),
-        ({"max_width_mm": 300}, matches),
-        ({"published": False}, []),
+    for product_id, changes, expected in (
+        ("first", {"width_mm": None}, []),
+        ("first", {"width_mm": 300}, matches),
+        ("case", {"max_width_mm": None}, []),
+        ("case", {"max_width_mm": 300}, matches),
+        ("case", {"published": False}, []),
     ):
         async with app.state.session_factory.begin() as database:
             await database.execute(
-                update(product).where(product.c.id == "case").values(
+                update(product).where(product.c.id == product_id).values(
                     **changes,
                 ),
             )
