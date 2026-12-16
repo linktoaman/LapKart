@@ -31,7 +31,7 @@ export default defineConfig({
         `${backendPython} ../e2e/support/install_backend_dependencies.py`,
         'rm -f ../e2e/.tmp/lapkart.db ../e2e/.tmp/lapkart.db-journal ../e2e/.tmp/lapkart.db-shm ../e2e/.tmp/lapkart.db-wal',
         `${backendPython} -m alembic upgrade head`,
-        `exec ${backendPython} -m uvicorn --app-dir ../e2e/support pilot_access_backend:app --host 127.0.0.1 --port 8000`,
+        `exec ${backendPython} -m uvicorn --app-dir ../e2e/support pilot_access_backend:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1`,
       ].join(' && '),
       cwd: '../backend',
       env: {
