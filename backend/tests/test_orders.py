@@ -8,17 +8,13 @@ from unittest import TestCase
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
+from identity_fixture import fixture_client
 from pydantic import SecretStr
 from sqlalchemy import insert, update
 
-from api.access.guards import SESSION_COOKIE
-from api.access.service import (
-    Identity,
-    create_session,
-    csrf_token,
-    provision_invite,
-)
+from api.access.guards import Identity
+from api.access.service import provision_invite
 from api.catalog.models import product
 from api.config import Settings
 from api.db import Base
@@ -53,23 +49,10 @@ async def app(tmp_path: Path) -> AsyncIterator[FastAPI]:
         yield application
 
 
-async def _new_session(
-    app: FastAPI, email: str, previous: str | None = None,
-) -> str:
+async def _shopper(app: FastAPI, email: str) -> Identity:
     async with app.state.session_factory.begin() as database:
         shopper_id = await provision_invite(database, email)
-        return await create_session(
-            database, Identity(role="shopper", shopper_id=shopper_id),
-            old_secret=previous, ttl=600,
-        )
-
-
-def _client(app: FastAPI, secret: str) -> AsyncClient:
-    return AsyncClient(
-        transport=ASGITransport(app=app), base_url="https://testserver",
-        cookies={SESSION_COOKIE: secret},
-        headers={"X-CSRF-Token": csrf_token(secret)},
-    )
+    return Identity(role="shopper", shopper_id=shopper_id)
 
 
 async def _place(client: AsyncClient, key: str, quantity: int = 1) -> str:
@@ -95,9 +78,8 @@ async def _place(client: AsyncClient, key: str, quantity: int = 1) -> str:
 async def test_snapshot_and_status_change_independently(app: FastAPI) -> None:
     """FEAT-005/TASK-003/AC-003: read stable receipts and live status."""
     check = TestCase()
-    email = "owner@example.test"
-    original = await _new_session(app, email)
-    async with _client(app, original) as checkout:
+    owner = await _shopper(app, "owner@example.test")
+    async with fixture_client(app, owner) as checkout:
         order_id = await _place(checkout, "first-checkout", quantity=2)
         detail_path = f"{_ORDERS}/{order_id}"
         async with app.state.session_factory.begin() as database:
@@ -135,10 +117,9 @@ async def test_snapshot_and_status_change_independently(app: FastAPI) -> None:
                 update(product).where(product.c.id == "mouse")
                 .values(published=False)
             )
-        replacement = await _new_session(app, email, previous=original)
-        check.assertEqual((await checkout.get(detail_path)).status_code, 401)
-
-    async with _client(app, replacement) as returning:
+    async with fixture_client(app) as anonymous:
+        check.assertEqual((await anonymous.get(detail_path)).status_code, 401)
+    async with fixture_client(app, owner) as returning:
         history = (await returning.get(_ORDERS)).raise_for_status().json()
         check.assertEqual([order["id"] for order in history], [
             newer_id, order_id,
@@ -175,11 +156,11 @@ async def test_other_shopper_cannot_distinguish_missing_order(
 ) -> None:
     """FEAT-005/TASK-003/AC-003: isolate receipts and live statuses."""
     check = TestCase()
-    owner = await _new_session(app, "receipt-owner@example.test")
-    visitor = await _new_session(app, "visitor@example.test")
-    async with _client(app, owner) as checkout:
+    owner = await _shopper(app, "receipt-owner@example.test")
+    visitor = await _shopper(app, "visitor@example.test")
+    async with fixture_client(app, owner) as checkout:
         owned_id = await _place(checkout, "owner-checkout")
-    async with _client(app, visitor) as shopper:
+    async with fixture_client(app, visitor) as shopper:
         visitor_id = await _place(shopper, "visitor-checkout")
         history = (await shopper.get(_ORDERS)).raise_for_status().json()
         check.assertEqual([order["id"] for order in history], [visitor_id])

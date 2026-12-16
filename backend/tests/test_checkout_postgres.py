@@ -25,9 +25,8 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from api.access.guards import SESSION_COOKIE
+from api.access.guards import SESSION_COOKIE, Identity
 from api.access.service import (
-    Identity,
     create_session,
     csrf_token,
     provision_invite,

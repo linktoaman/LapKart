@@ -37,9 +37,6 @@ beforeEach(async () => {
   });
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   fetchRequest = jest.spyOn(globalThis, 'fetch').mockImplementation(async (path) => {
-    if (path === '/api/v1/access/session') {
-      return Response.json({ role: 'shopper', csrf_token: 'pilot-csrf-token' });
-    }
     if (path === '/api/health') {
       return Response.json({ status: 'ok' });
     }

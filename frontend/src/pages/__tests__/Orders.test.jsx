@@ -34,7 +34,6 @@ const auditReason = 'Internal test correction reason';
 let dom;
 let root;
 let restoreGlobals;
-let session;
 let placed;
 let status;
 
@@ -60,16 +59,11 @@ beforeEach(async () => {
   });
   const { createRoot } = await import('react-dom/client');
   root = createRoot(document.getElementById('root'));
-  session = { role: 'shopper', csrf_token: 'original-session' };
   placed = false;
   status = 'Placed';
 
   jest.spyOn(globalThis, 'fetch').mockImplementation(async (path, { method }) => {
     switch (`${method} ${path}`) {
-      case 'GET /api/v1/access/session': return Response.json(session);
-      case 'POST /api/v1/access/sign-out':
-        session = { role: null };
-        return new Response(null, { status: 204 });
       case 'GET /api/v1/cart': return Response.json(placed ? { lines: [] } : cart);
       case 'POST /api/v1/checkout/quote':
         return Response.json({ ...cart, quote_reference: 'reviewed-quote' });
@@ -148,9 +142,6 @@ test('keeps purchase details while tracking advances and is corrected', async ()
   expect(purchase[1]).toContain('Total$50.00');
   expect(purchase[2]).toContain(delivery.street);
 
-  await click('nav button', 'Sign out');
-  expect(document.querySelector('nav a[href="/orders"]')).toBeNull();
-  session = { role: 'shopper', csrf_token: 'returning-session' };
   status = 'Packed';
   await open('/orders');
   expect(Array.from(document.querySelectorAll('main li a'), (link) => link.getAttribute('href')))

@@ -8,18 +8,13 @@ from unittest import TestCase
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from identity_fixture import fixture_client
 from pydantic import SecretStr
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from api.access.guards import SESSION_COOKIE
-from api.access.service import (
-    Identity,
-    create_session,
-    csrf_token,
-    provision_invite,
-)
+from api.access.guards import Identity
+from api.access.service import provision_invite
 from api.cart.service import read_cart, set_quantity
 from api.catalog.models import product
 from api.checkout.quote import issue_quote
@@ -205,23 +200,13 @@ async def test_checkout_rejects_unexpected_input(app, sessions):
     """FEAT-004, TASK-002, AC-002: invalid inputs never reach placement."""
     check = TestCase()
     owner, payload = await _prepare(sessions, "invalid@example.test")
-    async with sessions.begin() as database:
-        secret = await create_session(
-            database, Identity(role="shopper", shopper_id=owner),
-            old_secret=None, ttl=600,
-        )
+    shopper = Identity(role="shopper", shopper_id=owner)
     body = payload.model_dump()
     body["fictional_details"]["unexpected_field"] = "unapproved input"
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="https://testserver",
-    ) as client:
-        client.cookies.set(SESSION_COOKIE, secret)
+    async with fixture_client(app, shopper) as client:
         response = await client.post(
             "/api/v1/checkout/orders", json=body,
-            headers={
-                "X-CSRF-Token": csrf_token(secret),
-                "Idempotency-Key": "key",
-            },
+            headers={"Idempotency-Key": "key"},
         )
     check.assertEqual(response.status_code, 422)
     check.assertEqual(response.json()["code"], "invalid_details")
@@ -269,10 +254,6 @@ async def test_order_routes_are_private_and_show_committed_status(
     other_order = await _submit(sessions, other, other_payload)
     detail_path = f"/api/v1/orders/{placed.order_id}"
     async with sessions.begin() as database:
-        secret = await create_session(
-            database, Identity(role="shopper", shopper_id=owner),
-            old_secret=None, ttl=600,
-        )
         await database.execute(
             update(shopper_order).where(shopper_order.c.id == placed.order_id)
             .values(status="Cancelled", fictional_details={
@@ -281,11 +262,9 @@ async def test_order_routes_are_private_and_show_committed_status(
             })
         )
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="https://testserver",
-    ) as client:
-        check.assertEqual((await client.get(detail_path)).status_code, 401)
-        client.cookies.set(SESSION_COOKIE, secret)
+    async with fixture_client(app) as anonymous:
+        check.assertEqual((await anonymous.get(detail_path)).status_code, 401)
+    async with fixture_client(app, Identity("shopper", owner)) as client:
         summary = await client.get("/api/v1/orders")
         detail = await client.get(detail_path)
         hidden = await client.get(f"/api/v1/orders/{other_order.order_id}")

@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test, type Product } from '../../support/comparison';
-import { results, signInShopper } from '../../support/storefront';
+import { results, openStorefront } from '../../support/storefront';
 
 function detailLink(scope: Locator, product: Product) {
   return scope.getByRole('link', { name: `View details for ${product.name}`, exact: true });
@@ -29,7 +29,7 @@ test('Only verified fit and connection matches are recommended', {
   const compatible = recommendations(page);
 
   await test.step('Given a signed-in shopper can browse Dell Alder 14 and laptop bags and hubs with published compatibility rules', async () => {
-    await signInShopper(page);
+    await openStorefront(page);
     await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();
     await expect(detailLink(results(page), dell)).toBeVisible();
     await page.getByRole('link', { name: 'Browse accessories', exact: true }).click();
@@ -79,7 +79,7 @@ test('The shopper is told when no accessory can be verified', {
   const compatible = recommendations(page);
 
   await test.step("Given a signed-in shopper can browse ASUS Summit 17 and the catalog's bags and hubs", async () => {
-    await signInShopper(page);
+    await openStorefront(page);
     await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();
     await expect(detailLink(results(page), asus)).toBeVisible();
     await page.getByRole('link', { name: 'Browse accessories', exact: true }).click();

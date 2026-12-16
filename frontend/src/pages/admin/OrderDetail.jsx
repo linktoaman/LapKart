@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Link, useOutletContext, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { getOrder, updateOrder, useAdminAction, useAdminRead } from '../../api/admin.js';
 import AsyncState, { Button, LiveStatus } from '../../components/AsyncState.jsx';
 import OrderReceipt from '../../components/OrderReceipt.jsx';
@@ -53,7 +53,7 @@ function CorrectionHistory({ history }) {
   );
 }
 
-function OrderControls({ initialOrder, csrfToken }) {
+function OrderControls({ initialOrder }) {
   const [order, setOrder] = useState(initialOrder);
   const [target, setTarget] = useState('');
   const [reason, setReason] = useState('');
@@ -73,7 +73,7 @@ function OrderControls({ initialOrder, csrfToken }) {
   function update(values) {
     setFailure('');
     setNotice('');
-    run((signal) => updateOrder(order, values, csrfToken, signal), (saved) => {
+    run((signal) => updateOrder(order, values, signal), (saved) => {
       setOrder(saved);
       if (values.mode === 'correction') {
         setTarget('');
@@ -172,10 +172,10 @@ function OrderControls({ initialOrder, csrfToken }) {
   );
 }
 
-function OrderContent({ id, csrfToken }) {
+function OrderContent({ id }) {
   const { data, state, retry } = useAdminRead(getOrder, id);
   if (state === 'success') {
-    return <OrderControls initialOrder={data} csrfToken={csrfToken} />;
+    return <OrderControls initialOrder={data} />;
   }
   return <AsyncState state={state === 'missing' ? 'empty' : state} onRetry={retry}
     loadingMessage="Loading simulated order…" emptyMessage="This simulated order is unavailable."
@@ -185,7 +185,6 @@ function OrderContent({ id, csrfToken }) {
 
 export default function OrderDetail() {
   const { id } = useParams();
-  const { csrfToken } = useOutletContext();
   return (
     <div className="admin-stack admin-editor">
       <Link className="admin-back" to="/admin">Back to dashboard</Link>
@@ -194,7 +193,7 @@ export default function OrderDetail() {
         <h1 id="page-title" tabIndex={-1}>Simulated order {id}</h1>
         <p>No payment or shipment takes place.</p>
       </section>
-      <OrderContent key={id} id={id} csrfToken={csrfToken} />
+      <OrderContent key={id} id={id} />
     </div>
   );
 }

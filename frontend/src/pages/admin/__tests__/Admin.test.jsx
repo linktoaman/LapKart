@@ -37,14 +37,10 @@ let restoreGlobals;
 let listing;
 let receipt;
 let revision;
-let role;
 let writes;
 let corrections;
 
-function mockFetch(path, { method, body, headers }) {
-  if (path === '/api/v1/access/session') {
-    return Response.json({ role, csrf_token: `${role}-session` });
-  }
+function mockFetch(path, { method, body }) {
   if (path === adminProducts && method === 'GET') return Response.json([listing]);
   if (path === '/api/v1/admin/product-spec-fields') {
     return Response.json({
@@ -56,7 +52,7 @@ function mockFetch(path, { method, body, headers }) {
   }
   if (method === 'PATCH' && (path === adminProduct || path === statusPath)) {
     const values = JSON.parse(body);
-    writes.push({ path, values, csrf: headers.get('X-CSRF-Token') });
+    writes.push({ path, values });
     if (path === adminProduct) {
       const { expected_version: version, ...changes } = values;
       if (version !== listing.version) return Response.json({}, { status: 409 });
@@ -115,12 +111,11 @@ afterEach(async () => {
   restoreGlobals();
 });
 
-async function open(path, nextRole) {
-  role = nextRole;
+async function open(path) {
   await act(async () => {
     root.render(
       <StrictMode>
-        <MemoryRouter key={`${role}:${path}`} initialEntries={[path]}>
+        <MemoryRouter key={path} initialEntries={[path]}>
           <App />
         </MemoryRouter>
       </StrictMode>,
@@ -161,12 +156,12 @@ function purchase() {
 
 /** FEAT-006/TASK-003/AC-003: staff edits reach the storefront, not the saved receipt. */
 test('shows new spec, price and stock while keeping the shopper purchase total', async () => {
-  await open(orderPath, 'shopper');
+  await open(orderPath);
   const savedPurchase = purchase();
   expect(savedPurchase[0]).toContain('2 × $25.00');
   expect(savedPurchase[1]).toContain('Total$50.00');
 
-  await open(`/admin/products/${productId}`, 'admin');
+  await open(`/admin/products/${productId}`);
   await change('price_minor', '-1');
   await change('stock', '-2');
   await click('Save changes');
@@ -180,29 +175,29 @@ test('shows new spec, price and stock while keeping the shopper purchase total',
   await change('max_screen_inches', '15.6');
   await click('Save changes');
   expect(writes).toEqual([{
-    path: adminProduct, csrf: 'admin-session', values: {
+    path: adminProduct, values: {
       expected_version: 1, name: 'Updated Sleeve', price_minor: 4200, stock: 7,
       specs: { max_screen_inches: 15.6 },
     },
   }]);
 
-  await open(`/products/${productId}`, 'shopper');
+  await open(`/products/${productId}`);
   expect(document.querySelector('main h1').textContent).toBe('Updated Sleeve');
   const specifications = document.querySelector('[aria-labelledby="specifications-title"]');
   expect(specifications.textContent).toContain('$42.00');
   expect(specifications.textContent).toContain('7 available');
   expect(specifications.textContent).toContain('Maximum screen size15.6 in');
-  await open(orderPath, 'shopper');
+  await open(orderPath);
   expect(purchase()).toEqual(savedPurchase);
 });
 
 /** FEAT-006/TASK-003/AC-003: review stale status and reopen tracking with frozen totals. */
 test('keeps a stale correction draft and shows the committed status to the shopper', async () => {
-  await open(orderPath, 'shopper');
+  await open(orderPath);
   const savedPurchase = purchase();
   expect(document.querySelector('[aria-current="step"] strong').textContent).toBe('Placed');
 
-  await open(`/admin/orders/${orderId}`, 'admin');
+  await open(`/admin/orders/${orderId}`);
   await click('Mark as Packed');
   expect(document.querySelector('#current-status-title').textContent)
     .toBe('Current status: Packed');
@@ -222,15 +217,15 @@ test('keeps a stale correction draft and shows the committed status to the shopp
   await click('I have reviewed the latest status');
   await click('Record correction');
   expect(writes).toEqual([
-    { path: statusPath, csrf: 'admin-session', values: {
+    { path: statusPath, values: {
       expected_status: 'Placed', expected_status_version: 1,
       target_status: 'Packed', mode: 'advance',
     } },
-    { path: statusPath, csrf: 'admin-session', values: {
+    { path: statusPath, values: {
       expected_status: 'Packed', expected_status_version: 2,
       target_status: 'Delivered', mode: 'correction', reason,
     } },
-    { path: statusPath, csrf: 'admin-session', values: {
+    { path: statusPath, values: {
       expected_status: 'Shipped', expected_status_version: 3,
       target_status: 'Delivered', mode: 'correction', reason,
     } },
@@ -239,7 +234,7 @@ test('keeps a stale correction draft and shows the committed status to the shopp
   expect(document.querySelector('main').textContent).toContain('No further forward steps');
   expect(document.querySelector('main').textContent).toContain(reason);
 
-  await open(orderPath, 'shopper');
+  await open(orderPath);
   expect(document.querySelector('[aria-current="step"] strong').textContent).toBe('Delivered');
   expect(document.querySelector('main').textContent).not.toContain(reason);
   expect(purchase()).toEqual(savedPurchase);

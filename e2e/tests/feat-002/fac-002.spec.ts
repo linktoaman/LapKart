@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { detailsLink, expectLoadedImage, expectProductDetail, openHome, results, signInShopper, storefrontFixture } from '../../support/storefront';
+import { detailsLink, expectLoadedImage, expectProductDetail, openHome, results, openStorefront, storefrontFixture } from '../../support/storefront';
 
 test('A shopper inspects a laptop and a sold-out accessory', {
   tag: ['@FEAT-002', '@FAC-002'],
@@ -12,7 +12,7 @@ test('A shopper inspects a laptop and a sold-out accessory', {
 
   await test.step('Given a signed-in shopper can browse Dell laptops and USB Hubs', async () => {
     fixture = await storefrontFixture('FAC-002');
-    await signInShopper(page);
+    await openStorefront(page);
   });
   await test.step('When the shopper selects Dell in the laptop catalog', async () => {
     await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();

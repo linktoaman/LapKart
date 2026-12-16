@@ -1,24 +1,16 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { orderRoute } from '../api/orders.js';
-import { CartContext, useCart, useCartSession } from '../state/cart.js';
+import { CartContext, useCart, useCartState } from '../state/cart.js';
 import { CompareContext, useCompare, useCompareState } from '../state/compare.js';
-import { Button } from './AsyncState.jsx';
-
-const homeLinks = [{ to: '/', label: 'Home' }];
-
-function CompareSession({ children }) {
-  const compare = useCompareState();
-  return <CompareContext value={compare}>{children}</CompareContext>;
-}
 
 function CompareLink() {
   const { ids } = useCompare();
   return <NavLink to="/compare" end>Compare ({ids.length})</NavLink>;
 }
 
-function CartSession({ csrfToken, children }) {
-  const cart = useCartSession(csrfToken);
+function CartProvider({ children }) {
+  const cart = useCartState();
   const { orderId } = cart.checkout;
   const navigate = useNavigate();
   const showConfirmation = useEffectEvent((id) => {
@@ -49,9 +41,9 @@ function CompareNotice() {
   );
 }
 
-function Brand({ to }) {
+function Brand() {
   return (
-    <Link className="brand" to={to}>
+    <Link className="brand" to="/">
       <span className="brand-mark" aria-hidden="true">
         <svg
           viewBox="0 0 24 24"
@@ -71,15 +63,11 @@ function Brand({ to }) {
   );
 }
 
-export default function AppShell({
-  children, role, navigationByRole, onSignOut, signingOut, sessionEpoch, shopperCsrfToken,
-}) {
+export default function AppShell({ children }) {
+  const compare = useCompareState();
   const { pathname } = useLocation();
   const previousPath = useRef(pathname);
   const mainRef = useRef(null);
-  const links = role && Object.hasOwn(navigationByRole ?? {}, role)
-    ? navigationByRole[role]
-    : homeLinks;
 
   useEffect(() => {
     if (previousPath.current !== pathname) {
@@ -90,56 +78,41 @@ export default function AppShell({
     }
   }, [pathname]);
 
-  const layout = (
-    <ShellLayout links={links} role={role} onSignOut={onSignOut} signingOut={signingOut}
-      mainRef={mainRef}
-    >
-      {children}
-    </ShellLayout>
-  );
-
   return (
-    <CompareSession key={sessionEpoch}>
-      {shopperCsrfToken ? (
-        <CartSession key={shopperCsrfToken} csrfToken={shopperCsrfToken}>{layout}</CartSession>
-      ) : layout}
-    </CompareSession>
+    <CompareContext value={compare}>
+      <CartProvider>
+        <ShellLayout mainRef={mainRef}>{children}</ShellLayout>
+      </CartProvider>
+    </CompareContext>
   );
 }
 
-function ShellLayout({ links, role, onSignOut, signingOut, mainRef, children }) {
+function ShellLayout({ mainRef, children }) {
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <header className="topbar">
         <div className="container topbar-inner">
-          <Brand to={links[0]?.to ?? '/'} />
+          <Brand />
           <nav className="primary-nav" aria-label="Primary navigation">
-            {links.map(({ to, label }) => (
-              <NavLink key={to} to={to} end={role !== 'admin'}>{label}</NavLink>
-            ))}
-            {role === 'shopper' && <CompareLink />}
-            {role === 'shopper' && <CartLink />}
-            {role === 'shopper' && <NavLink to="/orders">My orders</NavLink>}
-            {onSignOut && (
-              <Button variant="secondary" onClick={onSignOut} disabled={signingOut}>
-                {signingOut ? 'Signing out…' : 'Sign out'}
-              </Button>
-            )}
+            <NavLink to="/" end>Home</NavLink>
+            <CompareLink />
+            <CartLink />
+            <NavLink to="/admin">Admin Dashboard</NavLink>
           </nav>
         </div>
       </header>
 
       <aside className="pilot-notice" aria-label="Pilot notice">
         <div className="container notice-inner">
-          <strong>Invite-only pilot</strong>
+          <strong>Retail pilot</strong>
           <span>Orders are simulated. No payments or shipments take place.</span>
         </div>
       </aside>
 
       <main className="container page-content" id="main-content" ref={mainRef} tabIndex={-1}>
         {children}
-        {role === 'shopper' && <CompareNotice />}
+        <CompareNotice />
       </main>
 
       <footer className="site-footer">

@@ -15,7 +15,6 @@ jest.mock('../../api/client.js', () => ({ __esModule: true, default: jest.fn() }
 const cartPath = '/api/v1/cart';
 const quotePath = '/api/v1/checkout/quote';
 const orderPath = '/api/v1/checkout/orders';
-const csrfToken = 'synthetic-checkout-csrf';
 const orderId = 'placed-test-order';
 const fictionalDetails = {
   customer_name: 'Avery Example',
@@ -97,7 +96,7 @@ async function render(path = '/checkout') {
     root.render(
       <StrictMode>
         <MemoryRouter initialEntries={[path]}>
-          <AppShell role="shopper" shopperCsrfToken={csrfToken}>
+          <AppShell>
             <Routes>
               <Route path="/cart" element={<Cart />} />
               <Route path="/checkout" element={<Checkout />} />
@@ -151,8 +150,7 @@ test('requires fictional details and reviews only server totals', async () => {
 
   await reviewSample();
   expect(issueQuote).toHaveBeenCalledWith(expect.objectContaining({
-    method: 'POST', body: '{}', headers: { 'X-CSRF-Token': csrfToken,
-      'Content-Type': 'application/json' },
+    method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' },
   }));
   expect(document.activeElement).toBe(document.querySelector('h1'));
   expect(document.querySelector('h1').textContent).toBe('Review and payment');

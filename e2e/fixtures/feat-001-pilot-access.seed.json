@@ -1,42 +1,83 @@
 {
-  "invites": {
-    "shopper-returning": {
-      "shopper_id": "shopper-returning",
-      "email": "returning.shopper@example.com",
-      "email_key": "returning.shopper@example.com",
-      "revoked_at": null
+  "products": {
+    "linden-travel-hub": {
+      "id": "linden-travel-hub",
+      "type": "accessory",
+      "brand": "Linden",
+      "model": "Travel Hub",
+      "name": "Linden Travel Hub",
+      "category": "USB Hubs",
+      "description": "A synthetic USB-C hub for the pilot storefront.",
+      "price_minor": 2400,
+      "currency": "USD",
+      "stock": 4,
+      "specs": {"required_capabilities": ["USB-C"]},
+      "images": [],
+      "version": 1,
+      "published": true
     },
-    "shopper-recovery": {
-      "shopper_id": "shopper-recovery",
-      "email": "recovery.shopper@example.com",
-      "email_key": "recovery.shopper@example.com",
-      "revoked_at": null
+    "linden-laptop-sleeve": {
+      "id": "linden-laptop-sleeve",
+      "type": "accessory",
+      "brand": "Linden",
+      "model": "Laptop Sleeve",
+      "name": "Linden Laptop Sleeve",
+      "category": "Laptop Bags",
+      "description": "A synthetic sleeve for the pilot retailer catalog.",
+      "price_minor": 2800,
+      "currency": "USD",
+      "stock": 3,
+      "specs": {"max_screen_inches": 14},
+      "images": [],
+      "version": 1,
+      "published": true
     }
   },
-  "link_states": {
-    "link-used": {
-      "shopper_id": "shopper-recovery",
-      "state": "used"
-    },
-    "link-expired": {
-      "shopper_id": "shopper-recovery",
-      "state": "expired"
+  "fictional_details": {
+    "pilot-sample-delivery": {
+      "customer_name": "Avery Example",
+      "street": "123 Imaginary Lane",
+      "city": "Sample City",
+      "postal_code": "00000"
     }
   },
-  "staff_federation_outcomes": {
-    "staff-verified-admin": {
-      "assertion": {
-        "subject": "test-retailer:pilot-admin",
-        "mfa_verified": true
+  "payment_simulations": {
+    "pilot-simulated-success": {"simulated_outcome": "success"}
+  },
+  "orders": {
+    "1a9ca470000040008000000000000003": {
+      "id": "1a9ca470000040008000000000000003",
+      "status": "Placed",
+      "placed_at": "2026-06-01T10:00:00Z",
+      "currency": "USD",
+      "subtotal_minor": 2800,
+      "discount_minor": 0,
+      "final_total_minor": 2800,
+      "fictional_details": {
+        "customer_name": "Avery Example",
+        "street": "123 Imaginary Lane",
+        "city": "Sample City",
+        "postal_code": "00000"
       },
-      "entitlement": {
-        "version": "test-entitlement-1"
-      }
+      "lines": [
+        {"product_id": "linden-laptop-sleeve", "name": "Linden Laptop Sleeve", "quantity": 1, "unit_price_minor": 2800}
+      ],
+      "status_version": 1,
+      "correction_history": []
     }
+  },
+  "navigation_surfaces": {
+    "pilot-storefront": {"path": "/"},
+    "pilot-retailer-tools": {"path": "/admin"}
+  },
+  "retired_destinations": {
+    "retired-shopper-sign-in": {"path": "/sign-in"},
+    "retired-shopper-link": {"path": "/sign-in/link"},
+    "retired-staff-sign-in": {"path": "/admin/sign-in"}
   },
   "scenarios": {
-    "FAC-001": ["shopper-returning"],
-    "FAC-002": ["shopper-recovery", "link-used", "link-expired"],
-    "FAC-003": ["staff-verified-admin"]
+    "FAC-001": ["pilot-storefront", "linden-travel-hub", "pilot-sample-delivery", "pilot-simulated-success"],
+    "FAC-002": ["pilot-retailer-tools", "linden-laptop-sleeve", "1a9ca470000040008000000000000003"],
+    "FAC-003": ["pilot-storefront", "pilot-retailer-tools", "retired-shopper-sign-in", "retired-shopper-link", "retired-staff-sign-in"]
   }
 }

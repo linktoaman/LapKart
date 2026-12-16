@@ -16,10 +16,6 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from api.access.config import AccessSettings
-from api.access.providers import AccessProviders
-from api.access.router import router as access_router
-from api.access.router import staff_browser_error_response
 from api.admin.router import router as admin_router
 from api.cart.router import router as cart_router
 from api.catalog.router import router as catalog_router
@@ -82,11 +78,7 @@ class _RequestTelemetry:
 
             if status_code is not None:
                 raise RuntimeError("Response interrupted.") from None
-            request = Request(scope)
-            response = (
-                staff_browser_error_response(request, 500)
-                or internal_error_response(request)
-            )
+            response = internal_error_response(Request(scope))
             await response(scope, receive, send_with_correlation)
             outcome = "completed"
         finally:
@@ -118,7 +110,6 @@ class HealthResponse(BaseModel):
 
 
 api_v1 = APIRouter(prefix="/api/v1")
-api_v1.include_router(access_router)
 api_v1.include_router(admin_router)
 api_v1.include_router(cart_router)
 api_v1.include_router(catalog_router)
@@ -135,8 +126,6 @@ async def health() -> HealthResponse:
 def create_app(
     settings: Settings | None = None,
     *,
-    access_settings: AccessSettings | None = None,
-    access_providers: AccessProviders | None = None,
     media_storage: MediaStorage | None = None,
 ) -> FastAPI:
     """Create the API with shared transactions and safe request telemetry."""
@@ -172,19 +161,6 @@ def create_app(
             media_storage = LocalMediaStorage(local_root)
     application.state.media_storage = media_storage
     application.state.media_upload_policy = media_settings.upload_policy
-    application.state.access_settings = (
-        access_settings if access_settings is not None else AccessSettings()
-    )
-    application.state.access_providers = (
-        access_providers if access_providers is not None else AccessProviders()
-    )
-    pilot_access = application.state.access_settings
-    application.state.access_delivery_cipher = (
-        pilot_access.delivery_cipher()
-        if pilot_access.origin is not None
-        and application.state.access_providers.link_delivery is not None
-        else None
-    )
     application.add_middleware(_RequestTelemetry)
     application.add_exception_handler(HTTPException, handle_http_error)
     application.add_exception_handler(

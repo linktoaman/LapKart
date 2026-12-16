@@ -15,20 +15,21 @@ and reviewers under ARC-OQ-001. See the [ARD](../docs/ard.md) and
    apply procedure and owner, and where restricted plan/apply evidence is held.
 2. Provision isolated staging and pilot in retailer-owned infrastructure, each
    with its own PostgreSQL database, private object bucket or equivalent isolated
-   namespace, identity/email configuration, and separate provider credentials
-   and service identities. Verify staging identities cannot access pilot
-   resources. Staging uses sandbox provider accounts and synthetic records,
-   invite identities and media only; never copy pilot participant data there.
+   namespace and separate service credentials. Verify staging service identities
+   cannot access pilot resources. Stage with synthetic records and media only;
+   never copy pilot participant data there. Start the public pilot with
+   approved catalog inputs, not legacy identities or commerce records.
 3. Serve React assets and FastAPI over the same HTTPS origin in each managed
    environment and connect privately to managed PostgreSQL and private object
    storage. Set `DATABASE_MODE=managed` and inject the environment's PostgreSQL
    `DATABASE_URL` at runtime. Local SQLite and the Vite proxy are not managed
-   settings. Verify HTTPS routing, cookie behavior and protected routes and
-   media; use `/api/health` for liveness, not provider connectivity.
+   settings. Verify HTTPS routing, no-sign-in entry and private data boundaries.
+   No email worker, IdP adapter or legacy `ACCESS_` configuration is needed.
+   Use `/api/health` for process liveness, not database or storage readiness.
 4. Use approved secret storage and rotation procedures for runtime credentials
    and signing/encryption secrets. Version only non-secret config and secret
    references; do not place secret values in source, the frontend bundle,
-   release artifacts or evidence. Use TLS for service/provider connections and
+   release artifacts or evidence. Use TLS for service connections and
    approved encryption at rest for PostgreSQL, objects and backups. Verify
    least-privilege grants for runtime, migration, backup/restore, deployment and
    audit identities; document review and rotation owners.
@@ -39,10 +40,13 @@ and reviewers under ARC-OQ-001. See the [ARD](../docs/ard.md) and
   artifact identifiers, migration owner, approved rollback triggers and
   window, and the backup/recovery procedure. Rehearse the upgrade against
   representative synthetic staging data and validate schema and data before
-  promotion. Check the previous artifact works with the migrated schema for the
-  rollback window; stop promotion if that compatibility is not demonstrated.
-- Rehearse redeploying the previous artifact and smoke-test sign-in, catalog
-  and checkout after reversal. Record revisions, observed results, timings and
-  reviewer sign-off. Validate migration reversibility where safe; do not use a
-  database restore as routine release rollback. Exercise timed restore and
-  pre-service purge verification separately in an isolated environment.
+  promotion. Verify rollback artifact compatibility with the current schema.
+- Rehearse rollback in staging. A retained artifact can serve the public pilot
+  only if it passes no-sign-in and private-boundary checks on the current
+  schema; otherwise keep the pilot offline. Record revisions, results, timings
+  and reviewer sign-off. Do not use a database restore for routine application
+  rollback. Rehearse timed restore and pre-service purge verification separately
+  in an isolated environment.
+- Share the public URL only after staging readiness and all Must checks in the
+  release checklist pass on the exact candidate. Recruitment does not grant
+  application access.

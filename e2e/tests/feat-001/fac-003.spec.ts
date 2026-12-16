@@ -1,41 +1,51 @@
-import { expect, test } from '@playwright/test';
-import { expectSessionRole } from '../../support/pilot-access';
+import { expect, test, type Page } from '@playwright/test';
+import { expectNoAccessControls, expectNoAccessPrompt, pilotRecords } from '../../support/pilot-access';
 
-test('An authorized administrator signs in through the retailer and signs out', {
+test('Public navigation omits access controls and former access destinations do not sign anyone in', {
   tag: ['@FEAT-001', '@FAC-003'],
-}, async ({ page }) => {
-  const staffSignIn = page.getByRole('heading', { name: 'Staff sign-in', exact: true });
-  const dashboard = page.getByRole('heading', { name: 'Admin Dashboard', exact: true });
+}, async ({ page, context }) => {
+  const records = pilotRecords('FAC-003');
+  const [storefront, retailer] = records('navigation_surfaces');
+  const destinations = records('retired_destinations');
+  const retailerPage = await context.newPage();
+  const destinationPages = new Map<string, Page>();
 
-  await test.step('Given a signed-out staff member is authorized to access the Admin Dashboard', async () => {
-    await page.goto('/admin/sign-in');
-    await expect(staffSignIn).toBeVisible();
-    await expectSessionRole(page, null);
+  await test.step('Given the visitor has no existing session', async () => {
+    expect(await context.storageState()).toEqual({ cookies: [], origins: [] });
   });
 
-  await test.step("When the staff member starts staff sign-in and completes the retailer's identity verification", async () => {
-    await page.getByRole('link', { name: 'Sign in with retailer', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Retailer identity verification', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Verify retailer identity', exact: true }).click();
+  await test.step('When the visitor opens the storefront and the retailer tools', async () => {
+    await page.goto(storefront.path);
+    await expect(page.getByRole('heading', { name: 'Welcome to LapKart', exact: true })).toBeVisible();
+    await retailerPage.goto(retailer.path);
+    await expect(retailerPage.getByRole('heading', { name: 'Admin Dashboard', exact: true })).toBeVisible();
   });
 
-  await test.step('Then the staff member reaches the Admin Dashboard', async () => {
-    await expect(page).toHaveURL('/admin');
-    await expect(dashboard).toBeVisible();
-    await expectSessionRole(page, 'admin');
+  await test.step('Then neither navigation offers sign-in, registration, or sign-out', async () => {
+    for (const surface of [page, retailerPage]) {
+      const navigation = surface.getByRole('navigation', { name: 'Primary navigation', exact: true });
+      await expect(navigation).toBeVisible();
+      await expectNoAccessControls(navigation);
+    }
   });
 
-  await test.step('When the staff member signs out', async () => {
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await test.step('When the visitor opens the former shopper sign-in page, shopper email-link destination, and staff sign-in page directly', async () => {
+    for (const { path } of destinations) {
+      const destination = await context.newPage();
+      destinationPages.set(path, destination);
+      await destination.goto(path);
+    }
   });
 
-  await test.step('Then the staff member returns to staff sign-in and no longer has access to the Admin Dashboard', async () => {
-    await expect(page).toHaveURL('/admin/sign-in');
-    await expect(staffSignIn).toBeVisible();
-    await expectSessionRole(page, null);
-    await page.goto('/admin');
-    await expect(page).toHaveURL('/admin/sign-in');
-    await expect(staffSignIn).toBeVisible();
-    await expect(dashboard).toHaveCount(0);
+  await test.step('Then each destination reports that the page is unavailable without offering a sign-in flow', async () => {
+    for (const [path, destination] of destinationPages) {
+      await expect(destination).toHaveURL(path);
+      await expect(destination.getByRole('heading', { name: 'This page is not available', exact: true })).toBeVisible();
+      await expectNoAccessPrompt(destination);
+    }
+  });
+
+  await test.step('And none of the former destinations signs the visitor in', async () => {
+    expect(await context.cookies()).not.toContainEqual(expect.objectContaining({ name: '__Host-lapkart-session' }));
   });
 });

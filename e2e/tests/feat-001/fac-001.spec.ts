@@ -1,81 +1,59 @@
 import { expect, test } from '@playwright/test';
-import {
-  expectSessionRole,
-  receiveShopperLink,
-  requestShopperLink,
-  shopperAccountId,
-  shopperFixture,
-} from '../../support/pilot-access';
+import { expectNoAccessPrompt, pilotRecords } from '../../support/pilot-access';
 
-test('An invited shopper returns to the same account with a new link', {
+test('A fresh visitor places a simulated order from the storefront', {
   tag: ['@FEAT-001', '@FAC-001'],
 }, async ({ page }) => {
-  let invite: Awaited<ReturnType<typeof shopperFixture>>['invite'];
-  let previousMail: string | undefined;
-  let firstLink: string;
-  let firstAccount: string;
-  const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
-  const continueButton = page.getByRole('button', { name: 'Continue', exact: true });
-  const home = page.getByRole('heading', { name: 'Welcome to LapKart', exact: true });
+  const records = pilotRecords('FAC-001');
+  const [hub] = records('products');
+  const [storefront] = records('navigation_surfaces');
+  const [delivery] = records('fictional_details');
+  const [payment] = records('payment_simulations');
 
-  await test.step('Given an invited shopper is signed out', async () => {
-    ({ invite } = await shopperFixture('FAC-001'));
-    await page.goto('/sign-in');
-    await expectSessionRole(page, null);
+  await test.step('Given the Linden Travel Hub is published and in stock', async () => {
+    expect(hub.published).toBe(true);
+    expect(hub.stock).toBeGreaterThan(0);
   });
 
-  await test.step('When the shopper requests a personal sign-in link for their invited email address', async () => {
-    previousMail = await requestShopperLink(page, invite.email);
+  await test.step('And the visitor has no existing session', async () => {
+    expect(await page.context().storageState()).toEqual({ cookies: [], origins: [] });
   });
 
-  await test.step('And opens the link from the email', async () => {
-    firstLink = await receiveShopperLink(page, invite.email, previousMail);
-    await page.goto(firstLink);
+  await test.step('When the visitor opens the storefront and adds the hub to their cart', async () => {
+    await page.goto(storefront.path);
+    await expect(page.getByRole('heading', { name: 'Welcome to LapKart', exact: true })).toBeVisible();
+    await expectNoAccessPrompt(page);
+    await page.getByRole('link', { name: 'Browse accessories', exact: true }).click();
+    await page.getByRole('link', { name: `View details for ${hub.name}`, exact: true }).click();
+    await expectNoAccessPrompt(page);
+    await page.getByRole('button', { name: 'Add to cart', exact: true }).click();
+    await expect(page.getByText(`${hub.name} added to cart.`, { exact: true })).toBeVisible();
   });
 
-  await test.step('Then the shopper sees a confirmation page and remains signed out', async () => {
-    await expect(page.getByRole('heading', { name: 'Continue to LapKart', exact: true })).toBeVisible();
-    await expect(continueButton).toBeVisible();
-    await expectSessionRole(page, null);
+  await test.step("And completes checkout using the pilot's fictional sample delivery details and a successful simulated payment", async () => {
+    await page.getByRole('link', { name: 'View cart', exact: true }).click();
+    await expectNoAccessPrompt(page);
+    await page.getByRole('link', { name: 'Continue to checkout', exact: true }).click();
+    await expectNoAccessPrompt(page);
+    await page.getByLabel('Fictional name', { exact: true }).fill(delivery.customer_name);
+    await page.getByLabel('Fictional street', { exact: true }).fill(delivery.street);
+    await page.getByLabel('Fictional city', { exact: true }).fill(delivery.city);
+    await page.getByLabel('Fictional postal code', { exact: true }).fill(delivery.postal_code);
+    await page.getByRole('button', { name: 'Review order', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Review and payment', exact: true })).toBeVisible();
+    await expectNoAccessPrompt(page);
+    expect(payment.simulated_outcome).toBe('success');
+    await page.getByRole('radio', { name: 'Successful', exact: true }).check();
+    await page.getByRole('button', { name: 'Place simulated order', exact: true }).click();
   });
 
-  await test.step('When the shopper chooses to continue', async () => {
-    await continueButton.click();
+  await test.step('Then the visitor sees confirmation that the simulated order was placed', async () => {
+    await expect(page.getByRole('heading', { name: 'Simulated order placed', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Purchased items', exact: true })
+      .getByText(hub.name, { exact: true })).toBeVisible();
   });
 
-  await test.step('Then the shopper reaches Home signed in to their shopper account', async () => {
-    await expect(page).toHaveURL('/');
-    await expect(home).toBeVisible();
-    await expectSessionRole(page, 'shopper');
-    firstAccount = await shopperAccountId(page);
-    expect(firstAccount).toBe(invite.shopper_id);
-  });
-
-  await test.step('When the shopper signs out', async () => {
-    await signOut.click();
-  });
-
-  await test.step('Then the shopper returns to shopper sign-in', async () => {
-    await expect(page).toHaveURL('/sign-in');
-    await expect(page.getByRole('heading', { name: 'Invited shopper sign-in', exact: true })).toBeVisible();
-    await expectSessionRole(page, null);
-  });
-
-  await test.step('When the shopper requests a new link for the same email address', async () => {
-    previousMail = await requestShopperLink(page, invite.email);
-  });
-
-  await test.step('And opens the new email link and chooses to continue', async () => {
-    const freshLink = await receiveShopperLink(page, invite.email, previousMail);
-    expect(freshLink !== firstLink, 'The second email contains a different link').toBe(true);
-    await page.goto(freshLink);
-    await continueButton.click();
-  });
-
-  await test.step('Then the shopper reaches Home signed in to the same shopper account', async () => {
-    await expect(page).toHaveURL('/');
-    await expect(home).toBeVisible();
-    await expectSessionRole(page, 'shopper');
-    expect(await shopperAccountId(page)).toBe(firstAccount);
+  await test.step('And the visitor was not asked to sign in or provide an access email at any point', async () => {
+    await expectNoAccessPrompt(page);
   });
 });

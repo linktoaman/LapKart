@@ -1,13 +1,9 @@
-"""Issue and verify opaque access proofs and server-managed sessions."""
+"""Support offline closeout rehearsal and unmigrated legacy test fixtures."""
 
-import re
 from base64 import urlsafe_b64encode
-from dataclasses import dataclass
 from hashlib import sha256
-from hmac import compare_digest, digest
-from secrets import token_urlsafe
+from hmac import digest
 from time import time
-from typing import Literal
 
 from cryptography.fernet import Fernet
 from sqlalchemy import delete, insert, select, update
@@ -15,36 +11,14 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.access.guards import Identity
 from api.access.models import (
-    federation_flow,
     invite,
     link_delivery_job,
     session,
     shopper_link,
 )
-
-Role = Literal["shopper", "admin"]
-_SECRET_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
-
-
-@dataclass(frozen=True)
-class Identity:
-    """Carry a verified internal identity and its server-derived role."""
-
-    role: Role
-    shopper_id: str | None = None
-    staff_subject: str | None = None
-    staff_version: str | None = None
-
-
-def new_secret() -> str:
-    """Generate a URL-safe credential with 256 bits of entropy."""
-    return token_urlsafe(32)
-
-
-def is_secret(value: str | None) -> bool:
-    """Check the format before computing or comparing a verifier."""
-    return value is not None and _SECRET_PATTERN.fullmatch(value) is not None
+from api.opaque import is_secret, new_secret
 
 
 def _hash(secret: str) -> str:
@@ -59,21 +33,6 @@ def _derived_secret(key: str, purpose: str) -> str:
 def csrf_token(session_secret: str) -> str:
     """Derive a separate, session-bound forgery token for SPA bootstrap."""
     return _derived_secret(session_secret, "access:csrf")
-
-
-def csrf_matches(secret: str, supplied: str | None) -> bool:
-    """Compare the submitted token without disclosing the cookie value."""
-    return supplied is not None and is_secret(supplied) and compare_digest(
-        supplied, csrf_token(secret)
-    )
-
-
-def federation_proof(browser: str, state: str) -> tuple[str, str, str]:
-    """Return the distinct nonce, PKCE verifier and S256 challenge."""
-    nonce = _derived_secret(browser, f"access:nonce:{state}")
-    verifier = _derived_secret(browser, f"access:pkce:{state}")
-    challenge = urlsafe_b64encode(sha256(verifier.encode("ascii")).digest())
-    return nonce, verifier, challenge.decode("ascii").rstrip("=")
 
 
 def _now() -> int:
@@ -188,60 +147,6 @@ async def redeem_link(database: AsyncSession, secret: str) -> str | None:
     return consumed_id
 
 
-async def revoke_shopper(database: AsyncSession, shopper_id: str) -> None:
-    """Invalidate an invite and all its outstanding credentials together."""
-    now = _now()
-    for table in (invite, shopper_link, session):
-        await database.execute(
-            update(table)
-            .where(
-                table.c.shopper_id == shopper_id, table.c.revoked_at.is_(None)
-            )
-            .values(revoked_at=now)
-        )
-    await database.execute(
-        delete(link_delivery_job).where(
-            link_delivery_job.c.verifier_hash.in_(
-                select(shopper_link.c.verifier_hash).where(
-                    shopper_link.c.shopper_id == shopper_id
-                )
-            )
-        )
-    )
-
-
-async def save_federation_flow(
-    database: AsyncSession, state: str, browser: str, ttl: int
-) -> None:
-    """Bind an expiring federation flow to the initiating browser."""
-    await database.execute(
-        insert(federation_flow).values(
-            state_hash=_hash(state),
-            browser_hash=_hash(browser),
-            expires_at=_now() + ttl,
-        )
-    )
-
-
-async def consume_federation_flow(
-    database: AsyncSession, state: str, browser: str
-) -> bool:
-    """Spend a matching browser-bound state at most once."""
-    now = _now()
-    result = await database.execute(
-        update(federation_flow)
-        .where(
-            federation_flow.c.state_hash == _hash(state),
-            federation_flow.c.browser_hash == _hash(browser),
-            federation_flow.c.expires_at > now,
-            federation_flow.c.consumed_at.is_(None),
-        )
-        .values(consumed_at=now)
-        .returning(federation_flow.c.state_hash)
-    )
-    return result.scalar_one_or_none() is not None
-
-
 async def create_session(
     database: AsyncSession, identity: Identity, old_secret: str | None,
     ttl: int,
@@ -298,20 +203,6 @@ async def revoke_session(database: AsyncSession, secret: str) -> None:
         update(session)
         .where(
             session.c.verifier_hash == _hash(secret),
-            session.c.revoked_at.is_(None),
-        )
-        .values(revoked_at=_now())
-    )
-
-
-async def revoke_admin_sessions(
-    database: AsyncSession, subject: str
-) -> None:
-    """Invalidate all sessions for a revoked workforce subject."""
-    await database.execute(
-        update(session)
-        .where(
-            session.c.staff_subject == subject,
             session.c.revoked_at.is_(None),
         )
         .values(revoked_at=_now())

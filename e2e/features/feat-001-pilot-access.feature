@@ -1,39 +1,30 @@
-Feature: FEAT-001 Pilot Access
+Feature: FEAT-001 Pilot Access Without Sign-In
 
   @FEAT-001 @FAC-001
-  Scenario: An invited shopper returns to the same account with a new link
-    Given an invited shopper is signed out
-    When the shopper requests a personal sign-in link for their invited email address
-    And opens the link from the email
-    Then the shopper sees a confirmation page and remains signed out
-    When the shopper chooses to continue
-    Then the shopper reaches Home signed in to their shopper account
-    When the shopper signs out
-    Then the shopper returns to shopper sign-in
-    When the shopper requests a new link for the same email address
-    And opens the new email link and chooses to continue
-    Then the shopper reaches Home signed in to the same shopper account
+  Scenario: A fresh visitor places a simulated order from the storefront
+    Given the Linden Travel Hub is published and in stock
+    And the visitor has no existing session
+    When the visitor opens the storefront and adds the hub to their cart
+    And completes checkout using the pilot's fictional sample delivery details and a successful simulated payment
+    Then the visitor sees confirmation that the simulated order was placed
+    And the visitor was not asked to sign in or provide an access email at any point
 
   @FEAT-001 @FAC-002
-  Scenario: An already used link offers a fresh link instead of signing in
-    Given a signed-out invited shopper has a personal link that has already been used
-    When the shopper opens the link and chooses to continue
-    Then the shopper is told the link cannot be used and remains signed out
-    When the shopper chooses to request a fresh link
-    Then the shopper returns to shopper sign-in and can request a new link
-
-  @FEAT-001 @FAC-002
-  Scenario: An expired link offers a fresh link instead of signing in
-    Given a signed-out invited shopper has a personal link that expired before it was used
-    When the shopper opens the link and chooses to continue
-    Then the shopper is told the link cannot be used and remains signed out
-    When the shopper chooses to request a fresh link
-    Then the shopper returns to shopper sign-in and can request a new link
+  Scenario: A fresh visitor updates a listing and advances a simulated order
+    Given the Linden Laptop Sleeve is available to edit in the retailer catalog
+    And a simulated order for the sleeve is Placed
+    And the visitor has no existing session or assigned role
+    When the visitor opens the retailer tools and saves a 15-inch fit, a price of $32.00, and 6 units in stock for the sleeve
+    Then reopening the listing shows the saved fit, price, and stock
+    When the visitor opens the order and advances it once from Placed to Packed
+    Then reopening the order shows Packed
+    And the visitor was not asked to sign in or obtain a role at any point
 
   @FEAT-001 @FAC-003
-  Scenario: An authorized administrator signs in through the retailer and signs out
-    Given a signed-out staff member is authorized to access the Admin Dashboard
-    When the staff member starts staff sign-in and completes the retailer's identity verification
-    Then the staff member reaches the Admin Dashboard
-    When the staff member signs out
-    Then the staff member returns to staff sign-in and no longer has access to the Admin Dashboard
+  Scenario: Public navigation omits access controls and former access destinations do not sign anyone in
+    Given the visitor has no existing session
+    When the visitor opens the storefront and the retailer tools
+    Then neither navigation offers sign-in, registration, or sign-out
+    When the visitor opens the former shopper sign-in page, shopper email-link destination, and staff sign-in page directly
+    Then each destination reports that the page is unavailable without offering a sign-in flow
+    And none of the former destinations signs the visitor in

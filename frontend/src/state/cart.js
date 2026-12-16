@@ -18,18 +18,18 @@ export function useCart() {
   return useContext(CartContext);
 }
 
-export function useCartSession(csrfToken) {
+export function useCartState() {
   const [cart, setCart] = useState(null);
   const [cartError, setCartError] = useState(false);
   const [pending, setPending] = useState(null);
   const [checkout, setCheckout] = useState(emptyCheckout);
-  const sessionSignal = useRef(null);
+  const cartSignal = useRef(null);
   const operation = useRef(null);
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    sessionSignal.current = signal;
+    cartSignal.current = signal;
     readCart(signal).then((data) => {
       if (!signal.aborted) {
         setCart(data);
@@ -43,7 +43,7 @@ export function useCartSession(csrfToken) {
   }, []);
 
   async function perform(kind, action) {
-    const signal = sessionSignal.current;
+    const signal = cartSignal.current;
     if (!signal || signal.aborted || operation.current) {
       return null;
     }
@@ -79,7 +79,7 @@ export function useCartSession(csrfToken) {
     }
     return perform('cart', async (signal) => {
       try {
-        const data = await writeCartItem(productId, quantity, csrfToken, signal);
+        const data = await writeCartItem(productId, quantity, signal);
         signal.throwIfAborted();
         setCart(data);
         setCheckout((previous) => ({ ...previous, quote: null, notice: null }));
@@ -109,7 +109,7 @@ export function useCartSession(csrfToken) {
     }
     return perform('quote', async (signal) => {
       try {
-        const quote = await quoteCart(csrfToken, signal);
+        const quote = await quoteCart(signal);
         signal.throwIfAborted();
         if (!quote?.quote_reference || !Array.isArray(quote.lines)) {
           throw new Error('Invalid quote response.');
@@ -154,7 +154,7 @@ export function useCartSession(csrfToken) {
       };
       setCheckout((previous) => ({ ...previous, attempt, notice: null }));
       try {
-        const orderId = await placeOrder(attempt, csrfToken, signal);
+        const orderId = await placeOrder(attempt, signal);
         signal.throwIfAborted();
         setCart((previous) => previous && { ...previous, lines: [] });
         setCheckout({ ...emptyCheckout, orderId });

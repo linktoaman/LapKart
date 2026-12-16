@@ -141,57 +141,20 @@ closeout before deleting orders. Catalog audit records are retained separately
 under the approved policy; they must not contain participant data. Restrict
 audit DB reads and reserve audit deletion privileges for the closeout role.
 
-## Pilot access integration
+## Historical access schema
 
-Apply `alembic upgrade head` before enabling access. Set
-`ACCESS_PUBLIC_ORIGIN` to the canonical HTTPS browser origin, without a path.
-Provisional link, session, and federation-flow lifetimes are configurable via
-`ACCESS_LINK_TTL_SECONDS`, `ACCESS_SESSION_TTL_SECONDS`, and
-`ACCESS_FEDERATION_TTL_SECONDS`. Cookies remain Secure in all environments.
+Applied access migrations remain in the revision chain. Their tables support
+historical cleanup and isolated rehearsals only; they do not enable sign-in.
+Do not provision invites, run a delivery worker or wire access providers for
+preview, staging or the public pilot. Do not import old identities or commerce
+records into the public pilot.
 
-Inject approved `LinkDelivery` and `StaffFederation` adapters using
-`create_app(access_providers=AccessProviders(...))` in the deployment entry
-point. Without adapters, link requests acknowledge without sending and staff
-sign-in returns 503. The staff adapter must validate provider proof and MFA,
-use live workforce status and group membership, and return an authoritative
-per-subject entitlement version. The authority changes this version on every
-revocation and never reuses it after access is restored. Adapters without an
-authoritative version must fail closed. Sessions issued before versioning
-require a new sign-in.
-Use `provision_invite` and `revoke_shopper` from a trusted roster process, never
-from a public route.
-
-For shopper delivery, set the same secret `ACCESS_DELIVERY_KEY` in the API
-and worker (generate it with `Fernet.generate_key()`). Run a separately
-supervised process that calls `asyncio.run(run_worker(Settings(),
-AccessSettings(), approved_delivery_adapter))`, importing `run_worker` from
-`api.access.delivery`. Use the same runtime database settings in both
-processes. The worker sends with a timeout and at most three attempts; it
-removes encrypted payloads on success, expiry, revocation, or exhaustion.
-A crash after a provider accepts a send can cause duplicate email with the
-same single-use link. Drain the queue before rotating the shared key.
-
-The concurrent redemption integration test uses a temporary SQLite database
-by default. To exercise PostgreSQL, set `ACCESS_TEST_POSTGRES_URL` to a
-disposable database with permission to create and drop schemas; the test
-migrates and removes its own isolated schema.
+The migrated access-retirement check uses SQLite by default. To include real
+PostgreSQL, set `ACCESS_TEST_POSTGRES_URL` to a disposable database with
+permission to create and drop schemas. The test owns its temporary schema.
 
 The checkout contention and rollback tests require real PostgreSQL. Set
 `CHECKOUT_TEST_POSTGRES_URL` (or reuse `ACCESS_TEST_POSTGRES_URL`) to include
 them in `pytest` discovery. Run `pytest tests/test_checkout_postgres.py` to
 check them on their own. Each case migrates and drops its own schema; without
 a test database URL, ordinary test discovery does not include these cases.
-
-The shopper link sends its credential as a fragment. The landing page strips
-it from the address bar and submits it as a form only after confirmation. The
-session bootstrap returns `role` and `csrf_token`, both null when signed out.
-Use `X-CSRF-Token` for sign-out and other cookie-authenticated mutations;
-protected routes can depend on `ShopperIdentity`, `AdminIdentity`, or
-`ListingIdentity` (either active role, for shared listing reads).
-
-Before managed use, approve providers, proof and revocation policies, limits
-and delivery retry behavior under ARC-OQ-003, and approve retention and purge
-under ARC-OQ-006. Configure ingress abuse controls and keep credentials out of
-ingress, provider, and observability logs, including callback query strings,
-cookies, and request bodies. Use provider adapters with bounded timeouts and
-disable email-link tracking or rewriting that exposes the fragment.

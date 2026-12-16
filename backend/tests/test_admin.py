@@ -8,19 +8,14 @@ from unittest import TestCase
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient, Response
+from httpx import AsyncClient, Response
+from identity_fixture import fixture_client
 from PIL import Image
 from pydantic import SecretStr
 from sqlalchemy import select, text
 
-from api.access.guards import SESSION_COOKIE
-from api.access.providers import AccessProviders, StaffEntitlement
-from api.access.service import (
-    Identity,
-    create_session,
-    csrf_token,
-    provision_invite,
-)
+from api.access.guards import Identity
+from api.access.service import provision_invite
 from api.admin.audit import admin_audit
 from api.config import Settings
 from api.db import Base
@@ -37,11 +32,6 @@ _REASON = "Corrected a simulated scan"
 _CHECK = TestCase()
 
 
-class _StaffAuthority:
-    async def admin_entitlement(self, subject: str) -> StaffEntitlement | None:
-        return StaffEntitlement("fixture") if subject == _SUBJECT else None
-
-
 @pytest_asyncio.fixture
 async def app(tmp_path: Path) -> AsyncIterator[FastAPI]:
     """Provide separate transaction connections and private test media."""
@@ -51,7 +41,6 @@ async def app(tmp_path: Path) -> AsyncIterator[FastAPI]:
             database_mode="local",
             database_url=SecretStr(f"sqlite+aiosqlite:///{path}"),
         ),
-        access_providers=AccessProviders(staff_federation=_StaffAuthority()),
         media_storage=LocalMediaStorage(tmp_path / "media"),
     )
     application.state.media_upload_policy = UploadPolicy(
@@ -64,29 +53,19 @@ async def app(tmp_path: Path) -> AsyncIterator[FastAPI]:
         yield application
 
 
-def _client(app: FastAPI, secret: str) -> AsyncClient:
-    return AsyncClient(
-        transport=ASGITransport(app=app, raise_app_exceptions=False),
-        base_url="https://testserver",
-        cookies={SESSION_COOKIE: secret},
-        headers={"X-CSRF-Token": csrf_token(secret)},
-    )
-
-
 @pytest_asyncio.fixture
 async def clients(
     app: FastAPI,
 ) -> AsyncIterator[tuple[AsyncClient, AsyncClient]]:
-    """Authenticate both roles with real cookies and valid CSRF tokens."""
+    """Exercise both commerce roles without enabling retired sign-in."""
     async with app.state.session_factory.begin() as database:
         owner = await provision_invite(database, "shopper@example.test")
-        staff = await create_session(database, Identity(
-            role="admin", staff_subject=_SUBJECT, staff_version="fixture",
-        ), old_secret=None, ttl=600)
-        buyer = await create_session(database, Identity(
-            role="shopper", shopper_id=owner,
-        ), old_secret=None, ttl=600)
-    async with _client(app, staff) as admin, _client(app, buyer) as shopper:
+    staff = Identity(role="admin", staff_subject=_SUBJECT)
+    buyer = Identity(role="shopper", shopper_id=owner)
+    async with (
+        fixture_client(app, staff) as admin,
+        fixture_client(app, buyer) as shopper,
+    ):
         yield admin, shopper
 
 
