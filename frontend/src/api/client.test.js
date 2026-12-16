@@ -35,13 +35,16 @@ test.each(['https://example.invalid/api/health', '/api/../health', '/api/health#
   },
 );
 
-test('reports a session expiry if the health endpoint requires sign-in', async () => {
-  fetchApi.mockResolvedValueOnce(new Response(null, { status: 401 }));
-  const onSessionExpired = jest.fn();
-  const client = createApiClient({ onSessionExpired });
+/** 10aa8e38882e44a8a867a695a6861207 TASK-001 AC-001: A 401 is an ordinary API error, not a sign-in prompt. */
+test('reports a 401 through the standard error path', async () => {
+  fetchApi.mockResolvedValueOnce(Response.json({ code: 'unauthorized' }, { status: 401 }));
 
-  await expect(client('/api/health')).rejects.toMatchObject({ name: 'ApiError', status: 401 });
-  expect(onSessionExpired).toHaveBeenCalledTimes(1);
+  await expect(request('/api/v1/cart')).rejects.toMatchObject({
+    name: 'ApiError',
+    status: 401,
+    code: 'unauthorized',
+    message: 'LapKart could not complete the request.',
+  });
 });
 
 test('reports a failed health response without surfacing its body', async () => {
@@ -69,15 +72,15 @@ test('preserves cancellation of a health request instead of reporting a network 
     .rejects.toBe(controller.signal.reason);
 });
 
-test('uses the session forgery token on a same-origin mutation', async () => {
-  const getCsrfToken = jest.fn().mockResolvedValue('session-bound-token');
+test('supports attaching a cart forgery token on a same-origin mutation', async () => {
+  const getCsrfToken = jest.fn().mockResolvedValue('cart-token');
   const client = createApiClient({ getCsrfToken });
   fetchApi.mockResolvedValueOnce(new Response(null, { status: 204 }));
 
-  await expect(client('/api/v1/access/sign-out', { method: 'post' })).resolves.toBeNull();
+  await expect(client('/api/v1/cart/items/laptop', { method: 'put' })).resolves.toBeNull();
 
   const [path, options] = fetchApi.mock.calls[0];
-  expect(path).toBe('/api/v1/access/sign-out');
-  expect(options.method).toBe('POST');
-  expect(options.headers.get('X-CSRF-Token')).toBe('session-bound-token');
+  expect(path).toBe('/api/v1/cart/items/laptop');
+  expect(options.method).toBe('PUT');
+  expect(options.headers.get('X-CSRF-Token')).toBe('cart-token');
 });

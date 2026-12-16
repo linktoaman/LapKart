@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   getProduct, getProductEditor, productImagePath, saveProduct, unpublishProduct, uploadImage,
   useAdminAction, useAdminRead,
@@ -203,7 +203,7 @@ function ImageForm({ listing, blocked, pending, feedback, onUpload }) {
   );
 }
 
-function ListingForm({ initialListing, specFieldsByType, type, csrfToken, created }) {
+function ListingForm({ initialListing, specFieldsByType, type, created }) {
   const [listing, setListing] = useState(initialListing);
   const [draft, setDraft] = useState({});
   const [publish, setPublish] = useState(false);
@@ -305,7 +305,7 @@ function ListingForm({ initialListing, specFieldsByType, type, csrfToken, create
       setNotice('No changes to save.');
       return;
     }
-    begin((signal) => saveProduct(listing?.id, payload, csrfToken, signal), (saved) => {
+    begin((signal) => saveProduct(listing?.id, payload, signal), (saved) => {
       if (!listing) {
         navigate(`/admin/products/${encodeURIComponent(saved.id)}`, {
           replace: true, state: { created: true },
@@ -341,7 +341,7 @@ function ListingForm({ initialListing, specFieldsByType, type, csrfToken, create
   function unpublish() {
     dialog.current.close();
     form.current?.focus();
-    begin((signal) => unpublishProduct(listing, csrfToken, signal), (saved) => {
+    begin((signal) => unpublishProduct(listing, signal), (saved) => {
       setListing(saved);
       setNotice('Listing unpublished. Simulated order history was preserved.');
       form.current?.focus();
@@ -352,7 +352,7 @@ function ListingForm({ initialListing, specFieldsByType, type, csrfToken, create
   }
 
   function upload(file, alt) {
-    begin((signal) => uploadImage(listing, file, alt, csrfToken, signal), (saved) => {
+    begin((signal) => uploadImage(listing, file, alt, signal), (saved) => {
       setListing(saved);
       setImageFeedback({ success: 'Listing image saved.' });
       setUploadCount((previous) => previous + 1);
@@ -480,11 +480,11 @@ function ListingForm({ initialListing, specFieldsByType, type, csrfToken, create
   );
 }
 
-function EditorContent({ id, type, csrfToken, created }) {
+function EditorContent({ id, type, created }) {
   const { data, state, retry } = useAdminRead(getProductEditor, id);
   if (state === 'success') {
     return <ListingForm initialListing={data.listing} specFieldsByType={data.specFields}
-      type={type} csrfToken={csrfToken} created={created}
+      type={type} created={created}
     />;
   }
   return <AsyncState state={state === 'missing' ? 'empty' : state} onRetry={retry}
@@ -496,7 +496,6 @@ function EditorContent({ id, type, csrfToken, created }) {
 export default function ProductEditor() {
   const { id } = useParams();
   const { search, state } = useLocation();
-  const { csrfToken } = useOutletContext();
   const type = new URLSearchParams(search).get('type') === 'accessory' ? 'accessory' : 'laptop';
   return (
     <div className="admin-stack admin-editor">
@@ -506,7 +505,7 @@ export default function ProductEditor() {
         <h1 id="page-title" tabIndex={-1}>{id ? 'Edit listing' : `Add ${type}`}</h1>
       </section>
       <EditorContent key={id ? `edit:${id}` : `new:${type}`} id={id ?? null} type={type}
-        csrfToken={csrfToken} created={state?.created}
+        created={state?.created}
       />
     </div>
   );

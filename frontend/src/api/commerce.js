@@ -3,8 +3,8 @@ import request, { ApiError } from './client.js';
 const cartPath = '/api/v1/cart';
 const checkoutPath = '/api/v1/checkout';
 
-function write(path, method, csrfToken, signal, payload, key) {
-  const headers = { 'X-CSRF-Token': csrfToken };
+function write(path, method, signal, payload, key) {
+  const headers = {};
   if (payload) {
     headers['Content-Type'] = 'application/json';
   }
@@ -22,19 +22,19 @@ export async function readCart(signal) {
   return cart;
 }
 
-export function writeCartItem(productId, quantity, csrfToken, signal) {
+export function writeCartItem(productId, quantity, signal) {
   const path = `${cartPath}/items/${encodeURIComponent(productId)}`;
   return quantity === null
-    ? write(path, 'DELETE', csrfToken, signal)
-    : write(path, 'PUT', csrfToken, signal, { quantity });
+    ? write(path, 'DELETE', signal)
+    : write(path, 'PUT', signal, { quantity });
 }
 
-export function quoteCart(csrfToken, signal) {
-  return write(`${checkoutPath}/quote`, 'POST', csrfToken, signal, {});
+export function quoteCart(signal) {
+  return write(`${checkoutPath}/quote`, 'POST', signal, {});
 }
 
-export async function placeOrder({ key, payload }, csrfToken, signal) {
-  const order = await write(`${checkoutPath}/orders`, 'POST', csrfToken, signal, payload, key);
+export async function placeOrder({ key, payload }, signal) {
+  const order = await write(`${checkoutPath}/orders`, 'POST', signal, payload, key);
   if (order?.status !== 'Placed' || typeof order.order_id !== 'string' || !order.order_id) {
     throw new ApiError('LapKart returned an unexpected order acknowledgement.');
   }

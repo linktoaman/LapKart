@@ -1,6 +1,5 @@
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 const apiBase = 'https://lapkart.invalid';
-export const SESSION_EXPIRED_EVENT = 'lapkart:session-expired';
 
 export class ApiError extends Error {
   constructor(message, status = 0) {
@@ -23,7 +22,7 @@ function sameOriginPath(path) {
   return `${url.pathname}${url.search}`;
 }
 
-export function createApiClient({ getCsrfToken, onSessionExpired, expectRedirect = false } = {}) {
+export function createApiClient({ getCsrfToken } = {}) {
   return async function request(path, { method = 'GET', headers, signal, body } = {}) {
     const requestPath = sameOriginPath(path);
     const requestMethod = method.toUpperCase();
@@ -44,7 +43,7 @@ export function createApiClient({ getCsrfToken, onSessionExpired, expectRedirect
         headers: requestHeaders,
         credentials: 'same-origin',
         cache: 'no-store',
-        redirect: expectRedirect ? 'manual' : 'error',
+        redirect: 'error',
         signal,
         body,
       });
@@ -56,14 +55,6 @@ export function createApiClient({ getCsrfToken, onSessionExpired, expectRedirect
     }
     signal?.throwIfAborted();
 
-    if (expectRedirect && response.type === 'opaqueredirect') {
-      return null;
-    }
-
-    if (response.status === 401) {
-      onSessionExpired?.();
-      throw new ApiError('Sign-in is required to continue.', response.status);
-    }
     if (!response.ok) {
       const error = new ApiError('LapKart could not complete the request.', response.status);
       const details = await response.json().catch(() => null);
@@ -72,9 +63,6 @@ export function createApiClient({ getCsrfToken, onSessionExpired, expectRedirect
       error.items = Array.isArray(details?.items) ? details.items : undefined;
       error.fields = details?.fields;
       throw error;
-    }
-    if (expectRedirect) {
-      throw new ApiError('LapKart returned an unexpected response.', response.status);
     }
     if (response.status === 204 || requestMethod === 'HEAD') {
       return null;
@@ -91,10 +79,4 @@ export function createApiClient({ getCsrfToken, onSessionExpired, expectRedirect
   };
 }
 
-export default createApiClient({
-  onSessionExpired() {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new window.Event(SESSION_EXPIRED_EVENT));
-    }
-  },
-});
+export default createApiClient();
