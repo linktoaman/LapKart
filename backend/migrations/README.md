@@ -133,6 +133,12 @@ by default. To exercise PostgreSQL, set `ACCESS_TEST_POSTGRES_URL` to a
 disposable database with permission to create and drop schemas; the test
 migrates and removes its own isolated schema.
 
+The checkout contention and rollback tests require real PostgreSQL. Set
+`CHECKOUT_TEST_POSTGRES_URL` (or reuse `ACCESS_TEST_POSTGRES_URL`) to include
+them in `pytest` discovery. Run `pytest tests/test_checkout_postgres.py` to
+check them on their own. Each case migrates and drops its own schema; without
+a test database URL, ordinary test discovery does not include these cases.
+
 The shopper link sends its credential as a fragment. The landing page strips
 it from the address bar and submits it as a form only after confirmation. The
 session bootstrap returns `role` and `csrf_token`, both null when signed out.
