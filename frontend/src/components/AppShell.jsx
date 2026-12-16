@@ -1,8 +1,28 @@
 import { useEffect, useRef } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import { CompareContext, useCompare, useCompareState } from '../state/compare.js';
 import { Button } from './AsyncState.jsx';
 
 const homeLinks = [{ to: '/', label: 'Home' }];
+
+function CompareSession({ children }) {
+  const compare = useCompareState();
+  return <CompareContext value={compare}>{children}</CompareContext>;
+}
+
+function CompareLink() {
+  const { ids } = useCompare();
+  return <NavLink to="/compare" end>Compare ({ids.length})</NavLink>;
+}
+
+function CompareNotice() {
+  const { notice, noticeVersion } = useCompare();
+  return (
+    <p className="compare-notice" role="status" aria-atomic="true">
+      {notice && <span key={noticeVersion}>{notice}</span>}
+    </p>
+  );
+}
 
 function Brand({ to }) {
   return (
@@ -27,7 +47,7 @@ function Brand({ to }) {
 }
 
 export default function AppShell({
-  children, role, navigationByRole, onSignOut, signingOut,
+  children, role, navigationByRole, onSignOut, signingOut, sessionEpoch,
 }) {
   const { pathname } = useLocation();
   const previousPath = useRef(pathname);
@@ -46,6 +66,18 @@ export default function AppShell({
   }, [pathname]);
 
   return (
+    <CompareSession key={sessionEpoch}>
+      <ShellLayout links={links} role={role} onSignOut={onSignOut} signingOut={signingOut}
+        mainRef={mainRef}
+      >
+        {children}
+      </ShellLayout>
+    </CompareSession>
+  );
+}
+
+function ShellLayout({ links, role, onSignOut, signingOut, mainRef, children }) {
+  return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <header className="topbar">
@@ -55,6 +87,7 @@ export default function AppShell({
             {links.map(({ to, label }) => (
               <NavLink key={to} to={to} end>{label}</NavLink>
             ))}
+            {role === 'shopper' && <CompareLink />}
             {onSignOut && (
               <Button variant="secondary" onClick={onSignOut} disabled={signingOut}>
                 {signingOut ? 'Signing out…' : 'Sign out'}
@@ -73,6 +106,7 @@ export default function AppShell({
 
       <main className="container page-content" id="main-content" ref={mainRef} tabIndex={-1}>
         {children}
+        {role === 'shopper' && <CompareNotice />}
       </main>
 
       <footer className="site-footer">

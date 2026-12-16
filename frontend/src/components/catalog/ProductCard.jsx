@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { imagePath, priceLabel, productRoute } from '../../api/catalog.js';
+import { useCompare } from '../../state/compare.js';
+import { Button } from '../AsyncState.jsx';
 
 export function LaptopArt({ accessory = false }) {
   return (
@@ -53,7 +55,21 @@ export function StockLabel({ stock }) {
     : <span className="stock">Out of stock</span>;
 }
 
-export default function ProductCard({ product, returnTo, children }) {
+export function CompareToggle({ product }) {
+  const compare = useCompare();
+  if (!compare || product.type !== 'laptop') {
+    return null;
+  }
+  const { id, name } = product;
+  return (
+    <Button variant="secondary" className="button button--secondary compare-toggle"
+      aria-label={`Compare ${name}`} aria-pressed={compare.ids.includes(id)}
+      onClick={() => compare.dispatch({ type: 'toggle', id, name })}
+    >Compare</Button>
+  );
+}
+
+export default function ProductCard({ product, returnTo, laptopContext, compatibilityReason, children }) {
   const { id, name, type, brand, category, specs, currency, price_minor: price, stock } = product;
   const [image] = product.images;
   const highlights = [
@@ -76,15 +92,17 @@ export default function ProductCard({ product, returnTo, children }) {
         <strong>{priceLabel(price, currency)}</strong>
         <StockLabel stock={stock} />
       </div>
+      {compatibilityReason && <p><strong>Why it matches:</strong> {compatibilityReason}</p>}
       <div className="storefront-actions">
         <Link
           className="button button--secondary"
           to={productRoute(id)}
-          state={{ returnTo }}
+          state={{ returnTo, laptopContext }}
           aria-label={`View details for ${name}`}
         >
           View details
         </Link>
+        <CompareToggle product={product} />
         {children}
       </div>
     </article>
