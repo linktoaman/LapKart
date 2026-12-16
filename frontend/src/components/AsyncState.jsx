@@ -9,6 +9,7 @@ export function Button({ children, variant = 'primary', type = 'button', ...prop
 }
 
 export function Field({
+  as: Control = 'input',
   label,
   hint,
   error,
@@ -26,7 +27,7 @@ export function Field({
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      <input
+      <Control
         {...props}
         id={id}
         aria-invalid={error ? true : callerInvalid}

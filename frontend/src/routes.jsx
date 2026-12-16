@@ -14,6 +14,9 @@ import LinkLanding from './pages/LinkLanding.jsx';
 import Orders from './pages/Orders.jsx';
 import ProductDetail from './pages/ProductDetail.jsx';
 import Tracking from './pages/Tracking.jsx';
+import Dashboard from './pages/admin/Dashboard.jsx';
+import OrderDetail from './pages/admin/OrderDetail.jsx';
+import ProductEditor from './pages/admin/ProductEditor.jsx';
 import './components/catalog/catalog.css';
 import './styles/commerce.css';
 
@@ -56,15 +59,6 @@ function ServiceStatus() {
   );
 }
 
-function AdminHome() {
-  return (
-    <section className="intro" aria-labelledby="page-title">
-      <p className="eyebrow">Retailer staff</p>
-      <h1 id="page-title" tabIndex={-1}>Admin Dashboard</h1>
-    </section>
-  );
-}
-
 function NotFound() {
   return (
     <section className="intro" aria-labelledby="page-title">
@@ -96,7 +90,7 @@ function RequireRole({ role, access, onRetry }) {
   if (session.role !== role) {
     return <Navigate replace to={session.role === 'admin' ? '/admin' : '/'} />;
   }
-  return <Outlet key={session.csrfToken} />;
+  return <Outlet key={session.csrfToken} context={session} />;
 }
 
 export default function AppRoutes({ access, onShopperSignIn, onRetrySession }) {
@@ -123,7 +117,10 @@ export default function AppRoutes({ access, onShopperSignIn, onRetrySession }) {
         <Route path="/orders/:id/confirmation" element={<Confirmation key={key} />} />
       </Route>
       <Route element={<RequireRole role="admin" access={access} onRetry={onRetrySession} />}>
-        <Route path="/admin" element={<AdminHome />} />
+        <Route path="/admin" element={<Dashboard />} />
+        <Route path="/admin/products/new" element={<ProductEditor key="new" />} />
+        <Route path="/admin/products/:id" element={<ProductEditor key="edit" />} />
+        <Route path="/admin/orders/:id" element={<OrderDetail />} />
       </Route>
       <Route path="*" element={<NotFound />} />
     </Routes>

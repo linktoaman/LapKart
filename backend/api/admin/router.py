@@ -1,15 +1,17 @@
 """Expose privileged catalog and order operations on a guarded router."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import Response, StreamingResponse
+from fastapi.routing import APIRoute
 
 from api.admin import catalog, orders
 from api.admin.audit import AdminActor, require_actor
-from api.catalog.schemas import CatalogId, Product
+from api.catalog.schemas import CatalogId, Product, ProductType
 from api.db import UnitOfWork
 from api.errors import ApiError, ErrorEnvelope
 from api.media.service import (
@@ -26,9 +28,56 @@ from api.media.service import (
 )
 from api.orders.service import OrderSummary
 
+_FIELD_ERROR_CODES = {
+    "missing": "required",
+    "string_too_short": "required",
+    "string_too_long": "too_long",
+    "too_long": "too_long",
+    "greater_than": "out_of_range",
+    "greater_than_equal": "out_of_range",
+    "less_than_equal": "out_of_range",
+}
+
+
+def _catalog_field_path(location: tuple[str | int, ...]) -> str | None:
+    if location[:2] == ("body", "specs") and len(location) >= 3:
+        field = location[2]
+        if field in catalog.EditableSpecs.model_fields:
+            return f"specs.{field}"
+    if len(location) == 2 and location[0] == "body":
+        field = location[1]
+        if field in catalog.ProductFields.model_fields:
+            return str(field)
+    return None
+
+
+class CatalogWriteRoute(APIRoute):
+    """Return only known form field paths and stable validation codes."""
+
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        """Translate validation errors without returning any request data."""
+        handle = super().get_route_handler()
+
+        async def validate(request: Request) -> Response:
+            try:
+                return await handle(request)
+            except RequestValidationError as exc:
+                fields = {}
+                for error in exc.errors():
+                    key = _catalog_field_path(tuple(error["loc"]))
+                    if key is not None:
+                        fields.setdefault(key, _FIELD_ERROR_CODES.get(
+                            error["type"], "invalid_value",
+                        ))
+                raise ApiError(422, fields=fields or None) from None
+
+        return validate
+
+
 router = APIRouter(
     prefix="/admin", tags=["admin"], dependencies=[Depends(require_actor)],
 )
+catalog_writes = APIRouter(route_class=CatalogWriteRoute)
 ProductId = Annotated[CatalogId, Path(alias="id")]
 OrderId = Annotated[str, Path(alias="id", pattern=r"^[A-Za-z0-9_-]{1,32}$")]
 
@@ -44,7 +93,17 @@ async def get_products(database: UnitOfWork) -> list[Product]:
     return await catalog.list_products(database)
 
 
-@router.post("/products", status_code=201, response_model=Product)
+@router.get(
+    "/product-spec-fields",
+    response_model=dict[ProductType, list[catalog.SpecField]],
+    response_model_exclude_none=True,
+)
+async def get_spec_fields() -> dict[ProductType, list[catalog.SpecField]]:
+    """Expose compatibility field metadata to the authorized editor."""
+    return catalog.spec_fields()
+
+
+@catalog_writes.post("/products", status_code=201, response_model=Product)
 async def post_product(
     database: UnitOfWork, actor: AdminActor, payload: catalog.ProductCreate,
 ) -> Product:
@@ -52,7 +111,7 @@ async def post_product(
     return await catalog.create_product(database, actor, payload)
 
 
-@router.patch("/products/{id}", response_model=Product)
+@catalog_writes.patch("/products/{id}", response_model=Product)
 async def edit_product(
     product_id: ProductId, database: UnitOfWork, actor: AdminActor,
     payload: catalog.ProductPatch,
@@ -184,3 +243,6 @@ async def patch_status(
 ) -> orders.AdminOrderDetail:
     """Advance or correct one order and persist its audit atomically."""
     return await orders.change_status(database, actor, order_id, payload)
+
+
+router.include_router(catalog_writes)

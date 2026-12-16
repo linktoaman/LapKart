@@ -1,7 +1,7 @@
 """Validate and audit catalog writes against checkout's product lock."""
 
 from collections.abc import Sequence
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from pydantic import (
@@ -10,7 +10,6 @@ from pydantic import (
     Field,
     StringConstraints,
     field_validator,
-    model_validator,
 )
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.engine import RowMapping
@@ -28,6 +27,7 @@ from api.catalog.schemas import (
     ProductSpecs,
     ProductType,
 )
+from api.compatibility.rules import Check
 from api.errors import ApiError
 from api.media.service import MediaUnavailable, WritableMediaStorage
 
@@ -42,14 +42,8 @@ Description = Annotated[
     str, StringConstraints(strip_whitespace=True, max_length=4000)
 ]
 
-_LAPTOP_SPECS = {
-    "processor", "ram_gb", "storage_gb", "screen_inches", "width_mm",
-    "depth_mm", "thickness_mm", "capabilities",
-}
-_ACCESSORY_SPECS = {
-    "max_screen_inches", "max_width_mm", "max_depth_mm", "max_thickness_mm",
-    "required_capabilities",
-}
+_ACCESSORY_SPECS = {check.value[1] for check in Check}
+_LAPTOP_SPECS = ProductSpecs.model_fields.keys() - _ACCESSORY_SPECS
 _AUDITED_SPECS = {
     "ram_gb", "storage_gb", "screen_inches", "width_mm", "depth_mm",
     "thickness_mm", "max_screen_inches", "max_width_mm", "max_depth_mm",
@@ -86,6 +80,55 @@ class EditableSpecs(ProductSpecs):
         return sorted(tokens) or None
 
 
+class SpecField(BaseModel):
+    """Describe one editor control without exposing internal validators."""
+
+    name: str
+    kind: Literal["text", "integer", "measurement", "tokens"]
+    min: int | None = None
+    max: int | None = None
+    limit: int | None = None
+    max_items: int | None = None
+
+
+def spec_fields() -> dict[ProductType, list[SpecField]]:
+    """Project the typed compatibility fields and write constraints."""
+    groups: dict[ProductType, list[SpecField]] = {
+        "laptop": [], "accessory": [],
+    }
+    properties = EditableSpecs.model_json_schema()["properties"]
+    for name, definition in properties.items():
+        schema = next(
+            option for option in definition["anyOf"]
+            if option["type"] != "null"
+        )
+        match schema["type"]:
+            case "string":
+                field = SpecField(
+                    name=name, kind="text", limit=schema["maxLength"],
+                )
+            case "integer":
+                field = SpecField(
+                    name=name, kind="integer",
+                    min=schema["exclusiveMinimum"] + 1, max=schema["maximum"],
+                )
+            case "number":
+                field = SpecField(
+                    name=name, kind="measurement",
+                    min=schema["exclusiveMinimum"],
+                )
+            case "array":
+                field = SpecField(
+                    name=name, kind="tokens", max_items=schema["maxItems"],
+                    limit=schema["items"]["maxLength"],
+                )
+            case _:
+                raise ValueError("Unknown catalog specification type.")
+        kind = "accessory" if name in _ACCESSORY_SPECS else "laptop"
+        groups[kind].append(field)
+    return groups
+
+
 class ProductFields(BaseModel):
     """Describe writable listing fields; omitted patch fields are untouched."""
 
@@ -111,13 +154,15 @@ class ProductFields(BaseModel):
             raise ValueError("Remove null characters from listing text.")
         return value or None
 
-    @model_validator(mode="after")
-    def reject_null_required_fields(self) -> Self:
+    @field_validator(
+        "type", "name", "price_minor", "currency", "stock", "published",
+    )
+    @classmethod
+    def reject_null_required_fields(cls, value: Any) -> Any:
         """Differentiate omitting a field from clearing a required field."""
-        for field in ("type", "name", "price_minor", "currency", "stock", "published"):
-            if field in self.model_fields_set and getattr(self, field) is None:
-                raise ValueError("Required listing fields cannot be cleared.")
-        return self
+        if value is None:
+            raise ValueError("Required listing fields cannot be cleared.")
+        return value
 
 
 class ProductCreate(ProductFields):
