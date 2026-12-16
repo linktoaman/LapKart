@@ -1,0 +1,161 @@
+{
+  "invites": {
+    "checkout-shopper-one": {
+      "shopper_id": "checkout-shopper-one",
+      "email": "checkout.one@example.test",
+      "email_key": "checkout.one@example.test",
+      "revoked_at": null
+    },
+    "checkout-shopper-two": {
+      "shopper_id": "checkout-shopper-two",
+      "email": "checkout.two@example.test",
+      "email_key": "checkout.two@example.test",
+      "revoked_at": null
+    }
+  },
+  "products": {
+    "juniper-notebook": {
+      "id": "juniper-notebook",
+      "type": "laptop",
+      "brand": "Juniper",
+      "model": "Notebook",
+      "name": "Juniper Notebook",
+      "category": null,
+      "description": "A synthetic notebook for checkout scenarios.",
+      "price_minor": 80000,
+      "currency": "USD",
+      "stock": 5,
+      "specs": {"ram_gb": 16, "storage_gb": 512, "screen_inches": 14},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "juniper-sleeve": {
+      "id": "juniper-sleeve",
+      "type": "accessory",
+      "brand": "Juniper",
+      "model": "Sleeve",
+      "name": "Juniper Sleeve",
+      "category": "Laptop Bags",
+      "description": "A synthetic laptop sleeve for checkout scenarios.",
+      "price_minor": 4000,
+      "currency": "USD",
+      "stock": 3,
+      "specs": {"max_screen_inches": 14},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "juniper-travel-hub": {
+      "id": "juniper-travel-hub",
+      "type": "accessory",
+      "brand": "Juniper",
+      "model": "Travel Hub",
+      "name": "Juniper Travel Hub",
+      "category": "USB Hubs",
+      "description": "A synthetic hub with one unit available.",
+      "price_minor": 2500,
+      "currency": "USD",
+      "stock": 1,
+      "specs": {"required_capabilities": ["USB-C"]},
+      "images": [],
+      "version": 1,
+      "published": true
+    }
+  },
+  "carts": {
+    "empty-cart": {
+      "shopper_id": "checkout-shopper-one",
+      "revision": 0,
+      "currency": null,
+      "items": []
+    },
+    "mixed-cart": {
+      "shopper_id": "checkout-shopper-one",
+      "revision": 2,
+      "currency": "USD",
+      "items": [
+        {"product_id": "juniper-notebook", "quantity": 1},
+        {"product_id": "juniper-sleeve", "quantity": 2}
+      ]
+    },
+    "last-unit-first-cart": {
+      "shopper_id": "checkout-shopper-one",
+      "revision": 1,
+      "currency": "USD",
+      "items": [{"product_id": "juniper-travel-hub", "quantity": 1}]
+    },
+    "last-unit-second-cart": {
+      "shopper_id": "checkout-shopper-two",
+      "revision": 1,
+      "currency": "USD",
+      "items": [{"product_id": "juniper-travel-hub", "quantity": 1}]
+    }
+  },
+  "product_updates": {
+    "sleeve-stock-after-review": {
+      "product_id": "juniper-sleeve",
+      "stock": 1,
+      "version": 2
+    },
+    "sleeve-price-after-review": {
+      "product_id": "juniper-sleeve",
+      "price_minor": 5000,
+      "version": 2
+    }
+  },
+  "fictional_details": {
+    "blank-delivery": {
+      "customer_name": "",
+      "street": "",
+      "city": "",
+      "postal_code": ""
+    },
+    "first-shopper-delivery": {
+      "customer_name": "Sample Shopper One",
+      "street": "10 Fictional Way",
+      "city": "Exampleville",
+      "postal_code": "00001"
+    },
+    "second-shopper-delivery": {
+      "customer_name": "Sample Shopper Two",
+      "street": "20 Fictional Way",
+      "city": "Exampleville",
+      "postal_code": "00002"
+    }
+  },
+  "payment_simulations": {
+    "simulated-decline": {"simulated_outcome": "decline"},
+    "simulated-success": {"simulated_outcome": "success"}
+  },
+  "conditional_bundle_rules": {
+    "synthetic-notebook-sleeve-offer": {
+      "synthetic": true,
+      "enabled_by_default": false,
+      "approval_gate": ["OQ-004", "ARC-OQ-007"],
+      "required_items": [
+        {"product_id": "juniper-notebook", "quantity": 1},
+        {"product_id": "juniper-sleeve", "quantity": 2}
+      ],
+      "discount_minor": 3000,
+      "currency": "USD"
+    }
+  },
+  "scenarios": {
+    "FAC-001": ["checkout-shopper-one", "empty-cart", "juniper-notebook", "juniper-sleeve"],
+    "FAC-002": ["checkout-shopper-one", "mixed-cart", "juniper-notebook", "juniper-sleeve", "blank-delivery", "first-shopper-delivery"],
+    "FAC-003": [
+      "checkout-shopper-one", "mixed-cart", "juniper-notebook", "juniper-sleeve",
+      "first-shopper-delivery", "simulated-decline", "simulated-success"
+    ],
+    "FAC-004": [
+      "checkout-shopper-one", "checkout-shopper-two", "mixed-cart", "last-unit-first-cart", "last-unit-second-cart",
+      "juniper-notebook", "juniper-sleeve", "juniper-travel-hub", "sleeve-stock-after-review",
+      "sleeve-price-after-review", "first-shopper-delivery", "second-shopper-delivery", "simulated-success"
+    ],
+    "FAC-005": [
+      "checkout-shopper-one", "mixed-cart", "juniper-notebook", "juniper-sleeve",
+      "first-shopper-delivery", "simulated-success", "synthetic-notebook-sleeve-offer"
+    ]
+  }
+}
