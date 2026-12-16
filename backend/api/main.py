@@ -21,6 +21,7 @@ from api.access.providers import AccessProviders
 from api.access.router import router as access_router
 from api.access.router import staff_browser_error_response
 from api.catalog.router import router as catalog_router
+from api.compatibility.router import router as compatibility_router
 from api.config import Settings
 from api.db import build_engine
 from api.errors import (
@@ -115,6 +116,7 @@ class HealthResponse(BaseModel):
 api_v1 = APIRouter(prefix="/api/v1")
 api_v1.include_router(access_router)
 api_v1.include_router(catalog_router)
+api_v1.include_router(compatibility_router)
 
 
 async def health() -> HealthResponse:
