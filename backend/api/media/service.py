@@ -1,7 +1,8 @@
-"""Stream protected raster images from an injected private store."""
+"""Stream verified raster images from an injected private store."""
 
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -69,6 +70,14 @@ class MediaStorage(Protocol):
     def open(self, key: str) -> AbstractAsyncContextManager[MediaReader]:
         """Open a reader or raise MediaNotFound or MediaUnavailable."""
         ...
+
+
+@dataclass(frozen=True)
+class StoredImage:
+    """Carry server-resolved metadata for a private image object."""
+
+    key: str
+    content_type: str
 
 
 @runtime_checkable
@@ -207,3 +216,13 @@ async def stream_image(
     yield header
     while chunk := await reader.read(_CHUNK_SIZE):
         yield chunk
+
+
+@asynccontextmanager
+async def open_image_stream(
+    storage: MediaStorage, image: StoredImage,
+) -> AsyncIterator[AsyncIterator[bytes]]:
+    """Verify the signature before sending and keep the reader open."""
+    async with storage.open(image.key) as reader:
+        header = await verify_image(reader, image.content_type)
+        yield stream_image(reader, header)
