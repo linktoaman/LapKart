@@ -70,6 +70,7 @@ export function createApiClient({ getCsrfToken, onSessionExpired, expectRedirect
       signal?.throwIfAborted();
       error.code = details?.code;
       error.items = Array.isArray(details?.items) ? details.items : undefined;
+      error.fields = details?.fields;
       throw error;
     }
     if (expectRedirect) {
