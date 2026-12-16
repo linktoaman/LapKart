@@ -1,0 +1,161 @@
+{
+  "invites": {
+    "tracking-shopper-one": {
+      "shopper_id": "tracking-shopper-one",
+      "email": "tracking.one@example.test",
+      "email_key": "tracking.one@example.test",
+      "revoked_at": null
+    },
+    "tracking-shopper-two": {
+      "shopper_id": "tracking-shopper-two",
+      "email": "tracking.two@example.test",
+      "email_key": "tracking.two@example.test",
+      "revoked_at": null
+    }
+  },
+  "products": {
+    "alder-sleeve": {
+      "id": "alder-sleeve",
+      "type": "accessory",
+      "brand": "Alder",
+      "model": "Sleeve",
+      "name": "Alder Sleeve",
+      "category": "Laptop Bags",
+      "description": "A synthetic laptop sleeve for simulated purchases.",
+      "price_minor": 3500,
+      "currency": "USD",
+      "stock": 5,
+      "specs": {"max_screen_inches": 14},
+      "images": [],
+      "version": 1,
+      "published": true
+    },
+    "alder-travel-hub": {
+      "id": "alder-travel-hub",
+      "type": "accessory",
+      "brand": "Alder",
+      "model": "Travel Hub",
+      "name": "Alder Travel Hub",
+      "category": "USB Hubs",
+      "description": "A synthetic travel hub with a USB-C connection.",
+      "price_minor": 2500,
+      "currency": "USD",
+      "stock": 3,
+      "specs": {"required_capabilities": ["USB-C"]},
+      "images": [],
+      "version": 1,
+      "published": true
+    }
+  },
+  "carts": {
+    "sleeve-checkout-cart": {
+      "shopper_id": "tracking-shopper-one",
+      "revision": 1,
+      "currency": "USD",
+      "items": [{"product_id": "alder-sleeve", "quantity": 2}]
+    }
+  },
+  "fictional_details": {
+    "sleeve-checkout-delivery": {
+      "customer_name": "Avery Example",
+      "street": "30 Fictional Way",
+      "city": "Exampleville",
+      "postal_code": "00003"
+    }
+  },
+  "payment_simulations": {
+    "tracking-simulated-success": {"simulated_outcome": "success"}
+  },
+  "orders": {
+    "a1d30000000040008000000000000001": {
+      "id": "a1d30000000040008000000000000001",
+      "shopper_id": "tracking-shopper-one",
+      "status": "Placed",
+      "placed_at": "2026-06-01T10:00:00Z",
+      "currency": "USD",
+      "subtotal_minor": 2500,
+      "discount_minor": 0,
+      "final_total_minor": 2500,
+      "fictional_details": {
+        "customer_name": "Avery Example",
+        "street": "30 Fictional Way",
+        "city": "Exampleville",
+        "postal_code": "00003"
+      },
+      "lines": [
+        {"product_id": "alder-travel-hub", "name": "Alder Travel Hub", "quantity": 1, "unit_price_minor": 2500}
+      ]
+    },
+    "a1d30000000040008000000000000002": {
+      "id": "a1d30000000040008000000000000002",
+      "shopper_id": "tracking-shopper-two",
+      "status": "Placed",
+      "placed_at": "2026-06-01T11:00:00Z",
+      "currency": "USD",
+      "subtotal_minor": 3500,
+      "discount_minor": 0,
+      "final_total_minor": 3500,
+      "fictional_details": {
+        "customer_name": "Morgan Example",
+        "street": "40 Fictional Way",
+        "city": "Exampleville",
+        "postal_code": "00004"
+      },
+      "lines": [
+        {"product_id": "alder-sleeve", "name": "Alder Sleeve", "quantity": 1, "unit_price_minor": 3500}
+      ]
+    }
+  },
+  "status_updates": {
+    "hub-order-packed": {
+      "order_id": "a1d30000000040008000000000000001",
+      "expected_status": "Placed",
+      "status": "Packed"
+    },
+    "hub-order-corrected": {
+      "order_id": "a1d30000000040008000000000000001",
+      "expected_status": "Packed",
+      "status": "Placed",
+      "correction_reason": "The order was marked Packed prematurely."
+    }
+  },
+  "product_updates": {
+    "hub-repriced": {
+      "product_id": "alder-travel-hub",
+      "price_minor": 3200,
+      "version": 2
+    }
+  },
+  "product_checkpoints": {
+    "hub-unlisted-after-reprice": {
+      "id": "alder-travel-hub",
+      "type": "accessory",
+      "brand": "Alder",
+      "model": "Travel Hub",
+      "name": "Alder Travel Hub",
+      "category": "USB Hubs",
+      "description": "A synthetic travel hub with a USB-C connection.",
+      "price_minor": 3200,
+      "currency": "USD",
+      "stock": 3,
+      "specs": {"required_capabilities": ["USB-C"]},
+      "images": [],
+      "version": 3,
+      "published": false
+    }
+  },
+  "scenarios": {
+    "FAC-001": [
+      "tracking-shopper-one", "a1d30000000040008000000000000001", "alder-travel-hub", "alder-sleeve",
+      "sleeve-checkout-cart", "sleeve-checkout-delivery", "tracking-simulated-success"
+    ],
+    "FAC-002": [
+      "tracking-shopper-one", "tracking-shopper-two", "a1d30000000040008000000000000001",
+      "a1d30000000040008000000000000002", "alder-travel-hub", "alder-sleeve", "hub-order-packed", "hub-order-corrected"
+    ],
+    "FAC-003": [
+      "tracking-shopper-one", "a1d30000000040008000000000000001", "alder-travel-hub",
+      "hub-repriced", "hub-unlisted-after-reprice"
+    ]
+  }
+}
