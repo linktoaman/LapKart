@@ -20,6 +20,7 @@ from api.access.config import AccessSettings
 from api.access.providers import AccessProviders
 from api.access.router import router as access_router
 from api.access.router import staff_browser_error_response
+from api.admin.router import router as admin_router
 from api.cart.router import router as cart_router
 from api.catalog.router import router as catalog_router
 from api.checkout.router import router as checkout_router
@@ -118,6 +119,7 @@ class HealthResponse(BaseModel):
 
 api_v1 = APIRouter(prefix="/api/v1")
 api_v1.include_router(access_router)
+api_v1.include_router(admin_router)
 api_v1.include_router(cart_router)
 api_v1.include_router(catalog_router)
 api_v1.include_router(checkout_router)
@@ -163,11 +165,13 @@ def create_app(
         redoc_url=None,
         openapi_url="/api/openapi.json" if runtime.api_docs_enabled else None,
     )
+    media_settings = MediaSettings()
     if media_storage is None and runtime.database_mode == "local":
-        local_root = MediaSettings().local_root
+        local_root = media_settings.local_root
         if local_root is not None:
             media_storage = LocalMediaStorage(local_root)
     application.state.media_storage = media_storage
+    application.state.media_upload_policy = media_settings.upload_policy
     application.state.access_settings = (
         access_settings if access_settings is not None else AccessSettings()
     )

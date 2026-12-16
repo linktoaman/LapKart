@@ -24,6 +24,7 @@ from api.access.closeout import (
 )
 from api.access.models import invite, link_delivery_job, metadata, shopper_link
 from api.access.service import find_session
+from api.admin.audit import admin_audit, append_event
 from api.catalog.models import (
     image,
     offer,
@@ -160,6 +161,18 @@ class TestCloseout(IsolatedAsyncioTestCase):
         """
         controls = self.controls
         controls.stores[ExternalStore.EVALUATION] = self.shopper_id
+        async with self.sessions.begin() as database:
+            await append_event(
+                database, actor="staff", resource_type="order",
+                resource_id=_ORDER, action="correction",
+                before={"status": "Packed"}, after={"status": "Placed"},
+                reason="Reversed a premature scan",
+            )
+            await append_event(
+                database, actor="staff", resource_type="product",
+                resource_id="retailer-laptop", action="create",
+                before=None, after={"version": 1},
+            )
         async with self.sessions() as database:
             self.assertIsNotNone(await find_session(database, self.secret))
 
@@ -181,6 +194,10 @@ class TestCloseout(IsolatedAsyncioTestCase):
             ):
                 remaining = await database.scalar(select(1).select_from(table))
                 self.assertIsNone(remaining)
+            remaining_audit = await database.scalars(
+                select(admin_audit.c.resource_type),
+            )
+            self.assertEqual(remaining_audit.all(), ["product"])
         self.assertFalse(controls.stores)
         self.assertTrue(controls.marker and controls.isolated)
         self.assertEqual(asdict(evidence), {

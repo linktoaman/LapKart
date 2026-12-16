@@ -91,12 +91,55 @@ in `non_participant_tables`: `catalog_product`, `catalog_image`,
 Keep participant data out of these tables and their media objects.
 
 For local preview, set `MEDIA_LOCAL_ROOT` to an absolute, private directory
-containing curated image files, outside the public frontend and not writable
-by request handlers. Store only relative object keys and MIME types in
+containing curated image files, outside the public frontend. With uploads
+disabled it can be read-only. Store only relative object keys and MIME types in
 `catalog_image`; visitors receive only same-origin image routes. In managed
 deployments, inject the approved private object-store adapter through
 `create_app(media_storage=...)`. The application verifies the stored image
 type against the bytes before streaming and does not redirect to the store.
+
+## Admin writes and media lifecycle
+
+Run `alembic upgrade head` before using the admin API. All admin routes
+require a current staff entitlement; mutations also require `X-CSRF-Token`.
+Product PATCH and DELETE accept JSON `expected_version` from the saved
+listing. DELETE unpublishes; it does not erase receipts or detach images.
+PATCH `image_ids` is the complete ordered set of attached images to keep
+(`[]` detaches all). Status edits use `expected_status` and should send
+`expected_status_version` from the order detail as well. A previously visited
+status requires its version so a stale edit cannot pass after a correction
+returns to that stage. For corrections use a short operational reason, never
+participant or contact details. Refresh and review the current data on 409.
+
+Uploads are disabled unless `MEDIA_UPLOAD_POLICY` supplies the approved
+`formats` (a nonempty subset of `PNG`, `JPEG`, and `WEBP`), `max_bytes`, and
+`max_pixels`. Do not enable them in the pilot before ARC-OQ-002 and ARC-OQ-006
+are resolved. The upload endpoint accepts raw raster bytes and query fields
+`expected_version`, `alt`, and optional `replace_image_id`. Send metadata
+without participant information and do not collect query strings or request
+bodies in logs. The service bounds input and sanitized output, rejects
+animated files, and stores re-encoded pixels without source metadata. The
+managed adapter must implement `WritableMediaStorage.put` with complete,
+read-after-write objects in an approved private bucket. Scope its permissions
+to reading approved keys and writing the reserved `admin/` prefix; only a
+separate lifecycle operator needs deletion privileges. For local uploads,
+make the equivalent private directory writable by the API account.
+
+Object writes precede database association. Invalid uploads and storage
+errors leave existing associations intact; ambiguous storage or database
+failures, replacements, and detachments may leave unreferenced private bytes.
+Do not delete objects in the request path. Under the approved retention
+window, isolate and drain media-serving requests and writers, inventory
+objects in the reserved `admin/` prefix and local staging debris, and compare
+with all committed `catalog_image.storage_key` rows, including unpublished
+listings. Recheck before deleting only confirmed unreferenced objects. Handle
+object versions and backups under ARC-OQ-006, and keep curated objects outside
+this cleanup. Do not log object inventories as operational telemetry.
+
+Order-linked records in `admin_audit` are automatically included in primary
+closeout before deleting orders. Catalog audit records are retained separately
+under the approved policy; they must not contain participant data. Restrict
+audit DB reads and reserve audit deletion privileges for the closeout role.
 
 ## Pilot access integration
 
