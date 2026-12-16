@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { orderRoute } from '../api/orders.js';
 import { CartContext, useCart, useCartSession } from '../state/cart.js';
 import { CompareContext, useCompare, useCompareState } from '../state/compare.js';
 import { Button } from './AsyncState.jsx';
@@ -21,7 +22,7 @@ function CartSession({ csrfToken, children }) {
   const { orderId } = cart.checkout;
   const navigate = useNavigate();
   const showConfirmation = useEffectEvent((id) => {
-    navigate(`/orders/${encodeURIComponent(id)}/confirmation`, { replace: true });
+    navigate(`${orderRoute(id)}/confirmation`, { replace: true });
   });
 
   useEffect(() => {
@@ -119,6 +120,7 @@ function ShellLayout({ links, role, onSignOut, signingOut, mainRef, children }) 
             ))}
             {role === 'shopper' && <CompareLink />}
             {role === 'shopper' && <CartLink />}
+            {role === 'shopper' && <NavLink to="/orders">My orders</NavLink>}
             {onSignOut && (
               <Button variant="secondary" onClick={onSignOut} disabled={signingOut}>
                 {signingOut ? 'Signing out…' : 'Sign out'}
