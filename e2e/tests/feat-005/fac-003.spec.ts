@@ -1,35 +1,31 @@
-import { expectReceipt, openHistory, reopenOrder, test, trackOrder } from '../../support/order-tracking';
+import { expect } from '@playwright/test';
+import { expectPlaced, reviewCart, submitOrder } from '../../support/checkout';
+import { openCart, openTrackingLink, saveTrackingLink, test } from '../../support/order-tracking';
 
-test('A receipt preserves purchase details after a price change and removal', {
+test('An incomplete tracking link shows a friendly message', {
   tag: ['@FEAT-005', '@FAC-003'],
-}, async ({ page, tracking }) => {
-  test.setTimeout(60_000);
-  const shopper = 'tracking-shopper-one';
-  const order = tracking.order(shopper);
-  const [line] = order.lines;
+}, async ({ freshPage, page, tracking }) => {
+  let savedLink: URL;
 
-  await test.step('Given a signed-in shopper bought one Alder Travel Hub at $25.00 for an order total of $25.00', async () => {
+  await test.step('Given a shopper has completed a successful simulated purchase of two Alder Sleeves and saved the private tracking link from confirmation', async () => {
     await tracking.seed();
-    await tracking.saveOrder(order);
-    await tracking.signIn(page, shopper);
+    const cart = tracking.cart('sleeve-checkout-cart');
+    await openCart(page, cart.items);
+    await reviewCart(page, tracking.details('sleeve-checkout-delivery'));
+    const orderId = await expectPlaced(page, await submitOrder(page, tracking.outcome('tracking-simulated-success')));
+    savedLink = await saveTrackingLink(page, orderId);
   });
-  await test.step("When an authorized staff member raises the hub's catalog price to $32.00", async () => {
-    await tracking.reprice('hub-repriced');
+  await test.step('When the shopper opens an incomplete copy of that link in a fresh browser', async () => {
+    const incompleteLink = new URL(savedLink);
+    incompleteLink.hash = '';
+    await openTrackingLink(freshPage, incompleteLink);
   });
-  await test.step('And the shopper opens the receipt from their order history', async () => {
-    await openHistory(page);
-    await trackOrder(page, order).click();
+  await test.step('Then the tracking page explains that a valid tracking link is required', async () => {
+    await expect(freshPage.getByText('A valid tracking link is required.', { exact: true })).toBeVisible();
   });
-  await test.step('Then the receipt still lists one Alder Travel Hub at $25.00 and an order total of $25.00', async () => {
-    await expectReceipt(page, line, order.currency, order.final_total_minor);
-  });
-  await test.step('When the staff member removes the hub from the storefront', async () => {
-    await tracking.unlist('hub-unlisted-after-reprice');
-  });
-  await test.step('And the shopper reopens the receipt', async () => {
-    await reopenOrder(page, order);
-  });
-  await test.step('Then the receipt still lists one Alder Travel Hub at $25.00 and an order total of $25.00', async () => {
-    await expectReceipt(page, line, order.currency, order.final_total_minor);
+  await test.step('And no receipt or order progress is shown', async () => {
+    for (const name of ['Purchased items', 'Order summary', 'Fictional delivery address', 'Simulated progress']) {
+      await expect(freshPage.getByRole('region', { name, exact: true })).toHaveCount(0);
+    }
   });
 });

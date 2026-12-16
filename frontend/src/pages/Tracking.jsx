@@ -1,5 +1,5 @@
-import { useParams } from 'react-router-dom';
-import { useOrders } from '../api/orders.js';
+import { useLocation, useParams } from 'react-router-dom';
+import { trackingCredential, useTracking } from '../api/orders.js';
 import { LiveStatus } from '../components/AsyncState.jsx';
 import OrderPage from '../components/OrderPage.jsx';
 import OrderReceipt from '../components/OrderReceipt.jsx';
@@ -37,10 +37,11 @@ function OrderProgress({ status }) {
 
 export default function Tracking() {
   const { id } = useParams();
-  const request = useOrders(id);
+  const { hash } = useLocation();
+  const request = useTracking(id, trackingCredential(hash));
 
   return (
-    <OrderPage title="Track order" request={request} backToOrders>
+    <OrderPage title="Track order" request={request}>
       {(order) => (
         <>
           <p className="order-id">Order ID: {order.id}</p>

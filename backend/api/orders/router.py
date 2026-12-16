@@ -1,44 +1,26 @@
-"""Expose private order history and receipts to verified shoppers."""
+"""Expose private receipts to holders of matching tracking links."""
 
-from typing import Annotated
+from fastapi import APIRouter
 
-from fastapi import APIRouter, Path, Response
-
-from api.cart.router import ShopperId
 from api.db import UnitOfWork
 from api.errors import ErrorEnvelope
-from api.orders.service import (
-    OrderDetail,
-    OrderSummary,
-    list_orders,
-    read_order,
-)
+from api.orders.dependencies import VerifiedTracking
+from api.orders.service import OrderDetail, read_tracked_order
 
 router = APIRouter(prefix="/orders", tags=["orders"])
-OrderId = Annotated[str, Path(alias="id")]
-
-
-@router.get("", response_model=list[OrderSummary])
-async def get_orders(
-    shopper_id: ShopperId, database: UnitOfWork, response: Response,
-) -> list[OrderSummary]:
-    """List the signed-in shopper's order summaries."""
-    response.headers["Cache-Control"] = "private, no-store"
-    return await list_orders(database, shopper_id)
 
 
 @router.get(
-    "/{id}",
+    "/{id}/tracking",
     response_model=OrderDetail,
     responses={404: {
         "model": ErrorEnvelope,
-        "description": "The requested order is unavailable.",
+        "description": "A valid tracking link is required.",
     }},
 )
-async def get_order(
-    order_id: OrderId, shopper_id: ShopperId, database: UnitOfWork,
-    response: Response,
+async def get_tracking(
+    database: UnitOfWork,
+    binding: VerifiedTracking,
 ) -> OrderDetail:
-    """Retrieve the stored receipt for an owned order."""
-    response.headers["Cache-Control"] = "private, no-store"
-    return await read_order(database, shopper_id, order_id)
+    """Retrieve the stored receipt and current status with a private link."""
+    return await read_tracked_order(database, binding)

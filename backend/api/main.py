@@ -34,6 +34,12 @@ from api.orders.router import router as orders_router
 _request_logger = logging.getLogger("uvicorn.error.lapkart")
 
 
+def _is_private_order_path(path: str) -> bool:
+    return path == "/api/v1/checkout/orders" or (
+        path.startswith("/api/v1/orders/") and path.endswith("/tracking")
+    )
+
+
 class _RequestTelemetry:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -58,10 +64,13 @@ class _RequestTelemetry:
             if is_response_start:
                 headers = MutableHeaders(scope=message)
                 headers["X-Correlation-ID"] = correlation_id
-                if scope["path"].startswith("/api/v1/"):
-                    if headers.get("Cache-Control") != "private, no-store":
+                path = scope["path"]
+                if path.startswith("/api/v1/"):
+                    if _is_private_order_path(path):
+                        headers["Cache-Control"] = "private, no-store"
+                    elif headers.get("Cache-Control") != "private, no-store":
                         headers["Cache-Control"] = "no-store"
-                    headers.setdefault("Referrer-Policy", "no-referrer")
+                    headers["Referrer-Policy"] = "no-referrer"
             await send(message)
             if is_response_start:
                 status_code = message["status"]

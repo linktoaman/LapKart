@@ -9,14 +9,13 @@ jest.mock('../../components/catalog/catalog.css', () => ({}));
 jest.mock('../../styles/commerce.css', () => ({}));
 
 const orderId = 'saved-order';
-const ordersPath = '/api/v1/orders';
-const detailPath = `${ordersPath}/${orderId}`;
+const orderRoute = `/orders/${orderId}`;
+const trackingPath = `/api/v1${orderRoute}/tracking`;
+const credential = 's'.repeat(43);
+const trackingLink = `${orderRoute}#credential=${credential}`;
 const summary = {
   id: orderId, status: 'Placed', currency: 'USD',
   final_total_minor: 5000, placed_at: '2026-01-01T00:00:00Z',
-};
-const newerOrder = {
-  ...summary, id: 'newer-order', final_total_minor: 7100, placed_at: '2026-01-02T00:00:00Z',
 };
 const delivery = {
   customer_name: 'Avery Example', street: '123 Imaginary Lane',
@@ -36,6 +35,7 @@ let root;
 let restoreGlobals;
 let placed;
 let status;
+let unavailable;
 
 beforeEach(async () => {
   dom = new JSDOM('<div id="root"></div>', { url: 'https://lapkart.test' });
@@ -61,8 +61,9 @@ beforeEach(async () => {
   root = createRoot(document.getElementById('root'));
   placed = false;
   status = 'Placed';
+  unavailable = false;
 
-  jest.spyOn(globalThis, 'fetch').mockImplementation(async (path, { method }) => {
+  jest.spyOn(globalThis, 'fetch').mockImplementation(async (path, { method, headers }) => {
     switch (`${method} ${path}`) {
       case 'GET /api/v1/cart': return Response.json(placed ? { lines: [] } : cart);
       case 'POST /api/v1/checkout/quote':
@@ -71,11 +72,11 @@ beforeEach(async () => {
         placed = true;
         return Response.json({
           status: 'Placed', order_id: orderId, receipt: cart, fictional_details: delivery,
-          tracking_link: `/orders/${orderId}#credential=${'s'.repeat(43)}`,
+          tracking_link: trackingLink,
         }, { status: 201 });
-      case `GET ${ordersPath}`: return Response.json([newerOrder, { ...summary, status }]);
-      case `GET ${detailPath}`:
-        if (placed) {
+      case `GET ${trackingPath}`:
+        if (unavailable) return Response.json({}, { status: 503 });
+        if (headers.get('X-Tracking-Credential') === credential) {
           return Response.json({
             ...summary, status, subtotal_minor: 5000, discount_minor: 0,
             lines: [savedLine], fictional_details: delivery,
@@ -86,7 +87,7 @@ beforeEach(async () => {
       default:
         break;
     }
-    return Response.json({ code: 'not_found' }, { status: 404 });
+    return Response.json({ code: 'tracking_unavailable' }, { status: 404 });
   });
 });
 
@@ -130,52 +131,72 @@ function expectProgress(expectedStatus) {
   expect(progress.querySelector('[aria-current="step"] strong').textContent).toBe(expectedStatus);
 }
 
-/** FEAT-005/TASK-003/AC-003: confirm the receipt and reopen it with fresh status. */
-test('keeps purchase details while tracking advances and is corrected', async () => {
+/** FEAT-005/TASK-002/AC-002: confirmation offers a private link that works without checkout state. */
+test('opens the confirmation link in a fresh app without account state', async () => {
   await open('/checkout');
   await click('main button', 'Fill with fictional sample details');
   await click('main button', 'Review order');
   await click('main button', 'Place simulated order');
   expect(document.querySelector('main h1').textContent).toBe('Simulated order placed');
   expect(document.querySelector('main').textContent).toContain('Current status: Placed');
-  expect(fetch).not.toHaveBeenCalledWith(detailPath, expect.anything());
+  expect(document.querySelector('main').textContent).toContain('keep it private');
+  expect(fetch).not.toHaveBeenCalledWith(trackingPath, expect.anything());
   const purchase = receiptSections();
   expect(purchase[0]).toContain('Original Mouse');
   expect(purchase[0]).toContain('2 × $25.00');
   expect(purchase[1]).toContain('Total$50.00');
   expect(purchase[2]).toContain(delivery.street);
+  const link = document.querySelector('main #private-link-title').parentElement.querySelector('a');
+  const savedLink = link.getAttribute('href');
+  expect(savedLink).toBe(trackingLink);
+
+  await open(`${orderRoute}/confirmation`);
+  expect(document.querySelector('main').textContent).toContain('Confirmation is only available');
+  expect(document.querySelector('main [aria-label="Purchased items"]')).toBeNull();
 
   status = 'Packed';
-  await open('/orders');
-  expect(Array.from(document.querySelectorAll('main li a'), (link) => link.getAttribute('href')))
-    .toEqual(['/orders/newer-order', `/orders/${orderId}`]);
-  expect(document.querySelector('main li:last-child').textContent).toContain('Packed');
-  await click('main a', `Track order ${orderId}`);
+  await open(savedLink);
   expectProgress('Packed');
   expect(receiptSections()).toEqual(purchase);
-
-  status = 'Placed';
-  await click('main a', 'Back to my orders');
-  expect(document.querySelector('main li:last-child').textContent).toContain('Placed');
-  await click('main a', `Track order ${orderId}`);
-  expectProgress('Placed');
-  expect(receiptSections()).toEqual(purchase);
+  expect(fetch).toHaveBeenCalledWith(trackingPath, expect.objectContaining({
+    method: 'GET', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+  }));
+  const credentialRequests = fetch.mock.calls.filter(([, options]) => (
+    options.headers.get('X-Tracking-Credential') !== null
+  ));
+  expect(credentialRequests.length).toBeGreaterThan(0);
+  expect(credentialRequests.every(([path, options]) => (
+    path === trackingPath && options.headers.get('X-Tracking-Credential') === credential
+  ))).toBe(true);
+  expect(window.localStorage.length).toBe(0);
+  expect(window.sessionStorage.length).toBe(0);
   expect(document.querySelector('main').textContent).not.toContain(auditReason);
 });
 
-/** FEAT-005/TASK-003/AC-003: denied receipts expose neither snapshots nor status. */
-test.each(['', '/confirmation'])(
-  'shows the same unavailable order state on /orders/:id%s',
-  async (suffix) => {
-    await open(`/orders/${orderId}${suffix}`);
-    const unavailable = document.querySelector('main section').textContent;
-    expect(unavailable).toContain(suffix ? 'Confirmation is only available' : 'Order not found.');
-    expect(document.querySelector(suffix ? 'main a[href="/catalog"]' : 'main a[href="/orders"]')
-      .textContent).toBe(suffix ? 'Back to catalog' : 'Back to my orders');
-    expect(document.querySelector('main [aria-label="Purchased items"]')).toBeNull();
-    expect(unavailable).not.toContain('Current status:');
+/** FEAT-005/TASK-002/AC-002: unusable links reveal no receipt or status. */
+test.each([
+  ['/orders', false],
+  [orderRoute, false],
+  [`${orderRoute}?credential=${credential}`, false],
+  [`${orderRoute}#credential=short`, false],
+  [`${trackingLink}&credential=${credential}`, false],
+  [`${orderRoute}#credential=${'x'.repeat(43)}`, true],
+  [`/orders/unknown-order#credential=${credential}`, true],
+])('shows the valid-link requirement for an unusable URL (%#)', async (path, contactsApi) => {
+  await open(path);
+  expect(document.querySelector('main [role="status"]').textContent)
+    .toBe('A valid tracking link is required.');
+  expect(document.querySelector('main [aria-label="Purchased items"]')).toBeNull();
+  expect(document.querySelector('[aria-current="step"]')).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => url.startsWith('/api/v1/orders/'))).toBe(contactsApi);
+});
 
-    await open(`/orders/unknown-order${suffix}`);
-    expect(document.querySelector('main section').textContent).toBe(unavailable);
-  },
-);
+/** FEAT-005/TASK-002/AC-002: the private link can retry after a temporary outage. */
+test('retries a temporary tracking failure without changing the link', async () => {
+  unavailable = true;
+  await open(trackingLink);
+  expect(document.querySelector('main [role="status"]').textContent).toContain('could not load');
+  unavailable = false;
+  await click('main button', 'Retry');
+  expectProgress('Placed');
+});

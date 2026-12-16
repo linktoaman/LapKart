@@ -1,21 +1,22 @@
-"""Read shopper history from committed order snapshots."""
+"""Read committed receipt snapshots with the latest order status."""
 
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, field_validator
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, Table, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.errors import ApiError
-from api.orders.models import order_line, shopper_order
-
-_SUMMARY_FIELDS = (
-    shopper_order.c.id,
-    shopper_order.c.status,
-    shopper_order.c.total_minor.label("final_total_minor"),
-    shopper_order.c.currency,
-    shopper_order.c.placed_at,
+from api.opaque import is_secret
+from api.orders.exceptions import TrackingUnavailable
+from api.orders.models import (
+    anonymous_order,
+    anonymous_order_line,
+    order_line,
+    shopper_order,
 )
+from api.orders.tracking_credential import matches_tracking_credential
 
 
 class OrderSummary(BaseModel):
@@ -63,47 +64,90 @@ class OrderDetail(OrderSummary):
     lines: list[OrderLineSnapshot]
 
 
-async def list_orders(
-    database: AsyncSession, shopper_id: str,
-) -> list[OrderSummary]:
-    """Return only owned orders, newest first with a stable tie-breaker."""
-    query = (
-        select(*_SUMMARY_FIELDS)
-        .where(shopper_order.c.shopper_id == shopper_id)
-        .order_by(shopper_order.c.placed_at.desc(), shopper_order.c.id.desc())
+@dataclass(frozen=True)
+class TrackingBinding:
+    """Identify the order and verifier matched by a tracking credential."""
+
+    order_id: str
+    verifier: str = field(repr=False)
+
+
+async def verify_tracking_binding(
+    database: AsyncSession, order_id: str, credential: str,
+) -> TrackingBinding:
+    """Authorize an order-bound read without a cart or checkout replay."""
+    if not is_secret(credential) or len(order_id) > 32 or "\x00" in order_id:
+        raise TrackingUnavailable()
+    verifier = await database.scalar(
+        select(anonymous_order.c.tracking_verifier)
+        .where(anonymous_order.c.id == order_id)
     )
-    rows = (await database.execute(query)).mappings()
-    return [OrderSummary.model_validate(row) for row in rows]
+    if verifier is None or not matches_tracking_credential(
+        order_id, credential, verifier,
+    ):
+        raise TrackingUnavailable()
+    return TrackingBinding(order_id, verifier)
+
+
+async def read_tracked_order(
+    database: AsyncSession, binding: TrackingBinding,
+) -> OrderDetail:
+    """Load the receipt only while its verified binding still exists."""
+    receipt = await _read_receipt(
+        database, anonymous_order, anonymous_order_line,
+        anonymous_order.c.id == binding.order_id,
+        anonymous_order.c.tracking_verifier == binding.verifier,
+    )
+    if receipt is None:
+        raise TrackingUnavailable()
+    return receipt
 
 
 async def read_order(
     database: AsyncSession, shopper_id: str, order_id: str,
 ) -> OrderDetail:
-    """Read owned order data and lines without consulting the catalog."""
+    """Read a legacy receipt for the restricted operations service."""
+    receipt = await _read_receipt(
+        database, shopper_order, order_line,
+        shopper_order.c.shopper_id == shopper_id,
+        shopper_order.c.id == order_id,
+    )
+    if receipt is None:
+        raise ApiError(404)
+    return receipt
+
+
+async def _read_receipt(
+    database: AsyncSession,
+    orders: Table,
+    lines: Table,
+    *conditions: ColumnElement[bool],
+) -> OrderDetail | None:
     query = (
         select(
-            *_SUMMARY_FIELDS,
-            shopper_order.c.subtotal_minor,
-            shopper_order.c.discount_minor,
-            shopper_order.c.fictional_details,
-            order_line.c.product_id,
-            order_line.c.name,
-            order_line.c.quantity,
-            order_line.c.unit_price_minor,
+            orders.c.id,
+            orders.c.status,
+            orders.c.total_minor.label("final_total_minor"),
+            orders.c.currency,
+            orders.c.placed_at,
+            orders.c.subtotal_minor,
+            orders.c.discount_minor,
+            orders.c.fictional_details,
+            lines.c.product_id,
+            lines.c.name,
+            lines.c.quantity,
+            lines.c.unit_price_minor,
         )
-        .select_from(shopper_order.outerjoin(order_line))
-        .where(
-            shopper_order.c.shopper_id == shopper_id,
-            shopper_order.c.id == order_id,
-        )
-        .order_by(order_line.c.product_id)
+        .select_from(orders.outerjoin(lines))
+        .where(*conditions)
+        .order_by(lines.c.product_id)
     )
     rows = (await database.execute(query)).mappings().all()
     if not rows:
-        raise ApiError(404)
-    lines = [
+        return None
+    snapshots = [
         OrderLineSnapshot.model_validate(row)
         for row in rows
         if row["product_id"] is not None
     ]
-    return OrderDetail.model_validate({**rows[0], "lines": lines})
+    return OrderDetail.model_validate({**rows[0], "lines": snapshots})

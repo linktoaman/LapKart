@@ -79,7 +79,7 @@ export default function AppRoutes() {
       <Route path="/cart" element={<Cart />} />
       <Route path="/checkout" element={<Checkout />} />
       <Route path="/checkout/review" element={<CheckoutReview />} />
-      <Route path="/orders" element={<Orders key={key} />} />
+      <Route path="/orders" element={<Orders />} />
       <Route path="/orders/:id" element={<Tracking key={key} />} />
       <Route path="/orders/:id/confirmation" element={<Confirmation key={key} />} />
       <Route path="/admin" element={<Dashboard />} />

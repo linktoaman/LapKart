@@ -131,8 +131,8 @@ async def test_storefront_edits_and_unpublish_preserve_receipt(
         _CHECK.assertEqual([item["id"] for item in catalog["items"]], [kind])
 
     order_id = await _seed_order(app, shopper_id, 2)
-    order_path = f"{_ORDERS}/{order_id}"
-    receipt = await _get(shopper, order_path)
+    order_path = f"{_ADMIN}/orders/{order_id}"
+    receipt = await _get(admin, order_path)
     _CHECK.assertEqual(receipt["final_total_minor"], 5000)
     _CHECK.assertEqual(receipt["lines"], [{
         "product_id": "accessory", "name": "Original accessory",
@@ -166,7 +166,7 @@ async def test_storefront_edits_and_unpublish_preserve_receipt(
     _CHECK.assertEqual(protected.headers["content-type"], "image/png")
     with Image.open(BytesIO(protected.content)) as pixels:
         _CHECK.assertEqual(pixels.convert("RGB").getpixel((0, 0)), (0, 0, 255))
-    _CHECK.assertEqual(await _get(shopper, order_path), receipt)
+    _CHECK.assertEqual(await _get(admin, order_path), receipt)
 
     removed = await admin.request("DELETE", _PRODUCT, json={
         "expected_version": updated["version"],
@@ -178,12 +178,9 @@ async def test_storefront_edits_and_unpublish_preserve_receipt(
         shopper, f"{_API}/products", params={"type": "accessory"},
     )
     _CHECK.assertEqual(accessories["items"], [])
-    _CHECK.assertEqual(await _get(shopper, order_path), receipt)
-    history = await _get(shopper, _ORDERS)
-    _CHECK.assertEqual(
-        [(item["id"], item["final_total_minor"]) for item in history],
-        [(order_id, 5000)],
-    )
+    _CHECK.assertEqual(await _get(admin, order_path), receipt)
+    for retired in (_ORDERS, f"{_ORDERS}/{order_id}"):
+        _CHECK.assertEqual((await shopper.get(retired)).status_code, 404)
 
 
 @pytest.mark.asyncio
@@ -218,15 +215,20 @@ async def test_rejected_catalog_writes_change_nothing(app, clients):
 async def test_status_transitions_and_audit_propagate_atomically(
     app, clients, shopper_id,
 ):
-    """FEAT-006/TASK-003/AC-003: reopen tracking with a stable receipt."""
+    """FEAT-006/TASK-003/AC-003: reopen tracking with a stable receipt.
+
+    Exercise legacy order transitions through restricted admin reads.
+    """
     admin, shopper = clients
     await _create(admin)
     order_id = await _seed_order(app, shopper_id, 1)
     detail = f"{_ADMIN}/orders/{order_id}"
     status_path = f"{detail}/status"
-    tracking = f"{_ORDERS}/{order_id}"
-    receipt = await _get(shopper, tracking)
     initial = await _get(admin, detail)
+    receipt = {
+        field: value for field, value in initial.items()
+        if field not in {"status", "status_version", "correction_history"}
+    }
     advance = {
         "mode": "advance", "expected_status": "Placed",
         "expected_status_version": initial["status_version"],
@@ -255,7 +257,6 @@ async def test_status_transitions_and_audit_propagate_atomically(
     failed = await admin.patch(status_path, json=advance)
     _CHECK.assertEqual(failed.status_code, 500)
     _CHECK.assertEqual(await _get(admin, detail), initial)
-    _CHECK.assertEqual(await _get(shopper, tracking), receipt)
     _CHECK.assertEqual(await _events(app, "order"), [])
     async with app.state.session_factory.begin() as database:
         await database.execute(text("DROP TRIGGER reject_order_audit"))
@@ -290,8 +291,9 @@ async def test_status_transitions_and_audit_propagate_atomically(
         **terminal, "mode": "advance",
     })
     _CHECK.assertEqual(blocked.status_code, 422)
-    _CHECK.assertEqual(await _get(shopper, tracking), {
-        **receipt, "status": "Delivered",
+    _CHECK.assertEqual(await _get(admin, detail), {
+        **initial, "status": "Delivered",
+        "status_version": initial["status_version"] + 3,
     })
     corrected = await admin.patch(status_path, json={
         **terminal, "mode": "correction", "reason": _REASON,
@@ -312,17 +314,12 @@ async def test_status_transitions_and_audit_propagate_atomically(
          ("advance", "Shipped", "Delivered"),
          ("correction", "Delivered", "Shipped")],
     )
-    reopened = (await shopper.get(tracking)).raise_for_status()
-    _CHECK.assertEqual(reopened.headers["cache-control"], "private, no-store")
-    _CHECK.assertEqual(reopened.json(), {**receipt, "status": "Shipped"})
+    reopened = await _get(admin, detail)
+    _CHECK.assertEqual(reopened["status"], "Shipped")
+    _CHECK.assertEqual({field: reopened[field] for field in receipt}, receipt)
     stale_version = await admin.patch(status_path, json=delivery)
     _CHECK.assertEqual(stale_version.status_code, 409, stale_version.text)
     _CHECK.assertEqual(stale_version.json()["code"], "stale_order_status")
-    _CHECK.assertEqual(await _get(admin, detail), saved)
-    _CHECK.assertEqual(await _get(shopper, tracking), reopened.json())
+    _CHECK.assertEqual(await _get(admin, detail), reopened)
+    _CHECK.assertEqual(reopened, saved)
     _CHECK.assertEqual(await _events(app, "order"), events)
-    history = await _get(shopper, _ORDERS)
-    _CHECK.assertEqual(
-        [(item["status"], item["final_total_minor"]) for item in history],
-        [("Shipped", 2500)],
-    )

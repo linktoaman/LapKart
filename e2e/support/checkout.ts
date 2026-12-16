@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { expect, test as base, type Page, type Response } from '@playwright/test';
+import { expect, type Page, type Response } from '@playwright/test';
+import { test as base } from './private-tracking-test';
 
 type Product = { id: string; name: string; stock: number; price_minor: number };
 type Cart = { items: { product_id: string; quantity: number }[] };
@@ -206,7 +207,8 @@ export function expectPrivateTrackingLink(placement: Placement) {
 }
 
 export async function expectTrackingLinkShown(page: Page, placement: Placement) {
-  const link = page.getByRole('link', { name: /track|private.*link/i });
+  const link = page.getByRole('region', { name: 'Private tracking link', exact: true })
+    .getByRole('link', { name: 'Track order', exact: true });
   await expect.soft(link, 'Confirmation offers a private tracking link').toBeVisible();
   if (await link.count() === 1) {
     const href = await link.getAttribute('href');
