@@ -36,10 +36,14 @@ class ApiError(HTTPException):
         self,
         status_code: int,
         *,
+        code: str | None = None,
+        message: str | None = None,
         fields: dict[str, str] | None = None,
         items: list[dict[str, str]] | None = None,
     ) -> None:
         super().__init__(status_code)
+        self.code = code
+        self.message = message
         self.fields = fields
         self.items = items
 
@@ -51,6 +55,9 @@ def _error_response(
     code, message = _ERROR_DEFAULTS.get(
         status_code, _ERROR_DEFAULTS[default_status]
     )
+    if isinstance(exc, ApiError):
+        code = exc.code or code
+        message = exc.message or message
     headers = {
         name: value
         for name, value in ((exc.headers if exc else None) or {}).items()

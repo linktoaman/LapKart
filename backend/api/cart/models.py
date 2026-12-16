@@ -1,6 +1,7 @@
 """Persist cart revisions and the latest reviewed quote per shopper."""
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     CheckConstraint,
     Column,
@@ -48,4 +49,5 @@ checkout_quote = Table(
     ),
     Column("reference_hash", String(64), nullable=False),
     Column("review_hash", String(64), nullable=False),
+    Column("line_hashes", JSON),
 )

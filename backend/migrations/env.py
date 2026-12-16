@@ -10,9 +10,10 @@ from api.cart.models import cart
 from api.catalog.models import product
 from api.config import Settings
 from api.db import build_engine
+from api.orders.models import shopper_order
 
 target_metadata = list(dict.fromkeys(
-    (invite.metadata, product.metadata, cart.metadata)
+    (invite.metadata, product.metadata, cart.metadata, shopper_order.metadata)
 ))
 
 
