@@ -1,10 +1,10 @@
-"""Seed catalog data and adjust progress for anonymous browser orders."""
+"""Set up and remove catalog fixtures for anonymous browser orders."""
 
 import asyncio
 import json
 from sys import argv
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, insert, select
 
 from api.cart.models import anonymous_cart, anonymous_cart_item
 from api.catalog.models import product, product_values
@@ -27,21 +27,6 @@ async def apply_fixture(action, payload):
                     await database.execute(insert(product).values(
                         **product_values(**fields, **entry['specs']),
                     ))
-            elif action == 'status':
-                result = await database.execute(update(anonymous_order).where(
-                    anonymous_order.c.id == payload['order_id'],
-                    anonymous_order.c.status == payload['expected_status'],
-                ).values(status=payload['status']))
-                if result.rowcount != 1:
-                    raise RuntimeError('Unexpected starting order status.')
-            elif action == 'product':
-                product_id = payload.pop('product_id')
-                result = await database.execute(update(product).where(
-                    product.c.id == product_id,
-                    product.c.version == payload['version'] - 1,
-                ).values(**payload))
-                if result.rowcount != 1:
-                    raise RuntimeError('Unexpected starting product version.')
             elif action == 'cleanup':
                 placed_ids = select(anonymous_order_line.c.order_id).where(
                     anonymous_order_line.c.product_id.in_(payload),
