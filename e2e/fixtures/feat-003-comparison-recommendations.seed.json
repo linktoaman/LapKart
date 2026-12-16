@@ -161,7 +161,12 @@
     }
   },
   "scenarios": {
-    "FAC-001": ["dell-alder-14", "hp-cove-15", "lenovo-vale-13"],
+    "FAC-001": [
+      "dell-alder-14", "hp-cove-15", "lenovo-vale-13", "asus-summit-17",
+      "northstar-fitted-bag", "northstar-relay-usbc", "northstar-relay-usba",
+      "northstar-unmeasured-bag", "synthetic-bag-fit",
+      "synthetic-hub-connection", "alder-without-published-width"
+    ],
     "FAC-002": ["dell-alder-14", "hp-cove-15", "lenovo-vale-13", "asus-summit-17"],
     "FAC-003": [
       "dell-alder-14", "asus-summit-17", "northstar-fitted-bag", "northstar-relay-usbc",
