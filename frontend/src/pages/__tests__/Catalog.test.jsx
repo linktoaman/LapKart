@@ -67,6 +67,9 @@ afterEach(async () => {
 });
 
 async function open(path, routes = <AppRoutes />) {
+  expect(document.cookie).toBe('');
+  expect(window.localStorage.length).toBe(0);
+  expect(window.sessionStorage.length).toBe(0);
   await act(async () => {
     root.render(
       <StrictMode>
@@ -93,6 +96,7 @@ function buttonIn(container, label) {
 }
 
 /** FEAT-002 TASK-003: Verify Home sections link into the right browse routes. */
+/** FEAT-002 TASK-002 AC-002: Verify merchandising links work without browser state. */
 test('links featured and promoted products, five brands, and six accessory categories', async () => {
   const accessory = {
     ...laptop, id: 'pilot-bag', type: 'accessory', name: 'Pilot bag', category: 'Laptop bags',
@@ -144,6 +148,7 @@ test('links featured and promoted products, five brands, and six accessory categ
 });
 
 /** FEAT-002 TASK-003 AC-004: Distinguish successful emptiness from a failed read. */
+/** FEAT-002 TASK-002 AC-002: Verify filtered empty results and recovery from a fresh browser. */
 test('shows retry only for failed results and lets shoppers clear a successful empty result', async () => {
   const filteredPath = `${productsPath}?brand=Dell&ram_gb=16&type=laptop`;
   let failResults = true;
@@ -177,6 +182,7 @@ test('shows retry only for failed results and lets shoppers clear a successful e
 });
 
 /** FEAT-002 TASK-003: Verify private media fallback and the zero-stock cart guard. */
+/** FEAT-002 TASK-002 AC-002: Verify product details and image fallback from a fresh browser. */
 test('falls back from a broken same-origin image and keeps Add to cart disabled', async () => {
   read.mockImplementation(async () => Response.json(laptop));
   const renderCart = jest.fn();
@@ -186,6 +192,7 @@ test('falls back from a broken same-origin image and keeps Add to cart disabled'
     </Routes>
   ));
 
+  expect(read).toHaveBeenCalledWith(`${productsPath}/pilot-laptop`, expect.anything());
   const gallery = document.querySelector('[aria-label="Product gallery"]');
   const image = gallery.querySelector('img');
   expect(image.getAttribute('src')).toBe(`${productsPath}/pilot-laptop/images/front`);

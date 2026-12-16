@@ -48,6 +48,11 @@ export async function openStorefront(page: Page) {
   await expect(page.getByRole('heading', { name: 'Welcome to LapKart', level: 1 })).toBeVisible();
 }
 
+export async function openFreshStorefront(page: Page) {
+  expect(await page.context().storageState()).toEqual({ cookies: [], origins: [] });
+  await openStorefront(page);
+}
+
 export function openHome(page: Page) {
   return page.getByRole('navigation', { name: 'Primary navigation' })
     .getByRole('link', { name: 'Home', exact: true }).click();

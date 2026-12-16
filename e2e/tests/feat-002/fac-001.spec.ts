@@ -1,18 +1,19 @@
 import { expect, test } from '@playwright/test';
-import { detailsLink, expectProductDetail, openHome, results, openStorefront, storefrontFixture } from '../../support/storefront';
+import {
+  detailsLink, expectProductDetail, openFreshStorefront, openHome, results, storefrontFixture,
+} from '../../support/storefront';
 
 test('Home merchandising leads to the advertised products and selections', {
   tag: ['@FEAT-002', '@FAC-001'],
 }, async ({ page }) => {
-  let fixture: Awaited<ReturnType<typeof storefrontFixture>>;
+  const fixture = await storefrontFixture('FAC-001');
   const featured = page.getByRole('region', { name: 'Featured products', exact: true });
   const brands = page.getByRole('region', { name: 'Popular brands', exact: true });
   const categories = page.getByRole('region', { name: 'Shop by category', exact: true });
   const promotions = page.getByRole('region', { name: 'Promotional offers', exact: true });
 
-  await test.step('Given a signed-in shopper has featured products, popular brands, categories, and a curated offer to browse', async () => {
-    fixture = await storefrontFixture('FAC-001');
-    await openStorefront(page);
+  await test.step('Given a shopper opens the storefront from a fresh browser', async () => {
+    await openFreshStorefront(page);
   });
   await test.step('When the shopper opens Home', async () => {
     await openHome(page);
