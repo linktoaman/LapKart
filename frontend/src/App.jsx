@@ -147,6 +147,7 @@ export default function App() {
 
   return (
     <AppShell
+      sessionEpoch={sessionEpoch}
       role={role}
       navigationByRole={navigation}
       onSignOut={access.session ? handleSignOut : undefined}

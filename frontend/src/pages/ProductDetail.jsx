@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { catalogRoute, priceLabel, productRoute, useCatalogRequest } from '../api/catalog.js';
 import AsyncState, { Button } from '../components/AsyncState.jsx';
-import { ProductArt, StockLabel } from '../components/catalog/ProductCard.jsx';
+import { CompareToggle, ProductArt, StockLabel } from '../components/catalog/ProductCard.jsx';
+import Recommendations, { AccessoryCompatibility } from '../components/catalog/Recommendations.jsx';
+import { useCompare } from '../state/compare.js';
 
 const laptopSpecs = [
   ['processor', 'Processor'], ['ram_gb', 'RAM', 'GB'], ['storage_gb', 'Storage', 'GB'],
@@ -47,7 +49,9 @@ function Gallery({ product }) {
   );
 }
 
-function ProductInfo({ product, renderCompare, renderCart, renderRecommendations }) {
+function ProductInfo({
+  product, renderCompare, renderCart, renderRecommendations, laptopContext, returnTo,
+}) {
   const {
     brand, model, category, description, specs, stock, currency, price_minor: price, type,
   } = product;
@@ -73,7 +77,7 @@ function ProductInfo({ product, renderCompare, renderCart, renderRecommendations
             {(stock > 0 && renderCart?.(product)) || (
               <Button disabled>Add to cart</Button>
             )}
-            {renderCompare?.(product)}
+            {renderCompare ? renderCompare(product) : <CompareToggle product={product} />}
           </div>
           {stock > 0 && !renderCart && <p className="muted">Cart is not available yet.</p>}
           <h2 id="specifications-title">Specifications</h2>
@@ -84,13 +88,17 @@ function ProductInfo({ product, renderCompare, renderCart, renderRecommendations
           </dl>
         </section>
       </div>
-      {renderRecommendations?.(product)}
+      {renderRecommendations ? renderRecommendations(product) : (
+        type === 'laptop'
+          ? <Recommendations laptop={product} returnTo={returnTo} />
+          : <AccessoryCompatibility accessory={product} laptopContext={laptopContext} />
+      )}
     </>
   );
 }
 
 function returnPath(savedPath, type) {
-  if (savedPath === '/' || (typeof savedPath === 'string'
+  if (savedPath === '/' || savedPath === '/compare' || (typeof savedPath === 'string'
     && /^\/(catalog|accessories)(?:\?|$)/.test(savedPath))) {
     return savedPath;
   }
@@ -100,23 +108,42 @@ function returnPath(savedPath, type) {
 export default function ProductDetail({ renderCompare, renderCart, renderRecommendations }) {
   const { id } = useParams();
   const { state: navigationState } = useLocation();
+  const dispatch = useCompare()?.dispatch;
   const { data, error, state, retry } = useCatalogRequest(`/api/v1${productRoute(id)}`);
   const product = data?.published ? data : null;
   const removed = error?.status === 404 || error?.status === 422 || (state === 'success' && !product);
-  const to = returnPath(navigationState?.returnTo, product?.type);
+  const context = navigationState?.laptopContext;
+  const laptopContext = typeof context?.id === 'string' && /^[\w-]{1,64}$/.test(context.id)
+    && typeof context.name === 'string' ? context : null;
+  const to = laptopContext ? productRoute(laptopContext.id)
+    : returnPath(navigationState?.returnTo, product?.type);
   let backLabel = 'Back to laptops';
-  if (to === '/') {
+  if (laptopContext) {
+    backLabel = `Back to ${laptopContext.name}`;
+  } else if (to === '/') {
     backLabel = 'Back to home';
+  } else if (to === '/compare') {
+    backLabel = 'Back to comparison';
   } else if (to.startsWith('/accessories')) {
     backLabel = 'Back to accessories';
   }
   const heading = removed ? 'Product unavailable' : (product?.name ?? 'Product details');
 
+  useEffect(() => {
+    if (removed) {
+      dispatch?.({ type: 'reconcile', ids: [id] });
+    }
+  }, [dispatch, id, removed]);
+
   return (
     <div className="storefront-stack product-detail">
       <nav className="storefront-actions" aria-label="Return navigation">
-        <Link className="button button--secondary" to={to} replace>{backLabel}</Link>
-        {removed && !navigationState?.returnTo && <Link to="/accessories">Browse accessories</Link>}
+        <Link className="button button--secondary" to={to} replace
+          state={laptopContext ? { returnTo: laptopContext.returnTo } : undefined}
+        >{backLabel}</Link>
+        {removed && !navigationState?.returnTo && !laptopContext && (
+          <Link to="/accessories">Browse accessories</Link>
+        )}
       </nav>
       <header>
         <p className="eyebrow">{product?.brand || product?.category || 'Storefront'}</p>
@@ -130,6 +157,7 @@ export default function ProductDetail({ renderCompare, renderCart, renderRecomme
         {product && (
           <ProductInfo key={product.id} product={product} renderCompare={renderCompare}
             renderCart={renderCart} renderRecommendations={renderRecommendations}
+            laptopContext={laptopContext} returnTo={to}
           />
         )}
       </AsyncState>
