@@ -32,6 +32,7 @@ from api.errors import (
     internal_error_response,
 )
 from api.media.service import LocalMediaStorage, MediaSettings, MediaStorage
+from api.orders.router import router as orders_router
 
 _request_logger = logging.getLogger("uvicorn.error.lapkart")
 
@@ -121,6 +122,7 @@ api_v1.include_router(cart_router)
 api_v1.include_router(catalog_router)
 api_v1.include_router(checkout_router)
 api_v1.include_router(compatibility_router)
+api_v1.include_router(orders_router)
 
 
 async def health() -> HealthResponse:
