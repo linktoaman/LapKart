@@ -6,11 +6,14 @@ import Access, { StaffAccess } from './pages/Access.jsx';
 import Cart from './pages/Cart.jsx';
 import Catalog from './pages/Catalog.jsx';
 import Checkout from './pages/Checkout.jsx';
-import CheckoutReview, { OrderAcknowledgement } from './pages/CheckoutReview.jsx';
+import CheckoutReview from './pages/CheckoutReview.jsx';
 import Compare from './pages/Compare.jsx';
+import Confirmation from './pages/Confirmation.jsx';
 import Home from './pages/Home.jsx';
 import LinkLanding from './pages/LinkLanding.jsx';
+import Orders from './pages/Orders.jsx';
 import ProductDetail from './pages/ProductDetail.jsx';
+import Tracking from './pages/Tracking.jsx';
 import './components/catalog/catalog.css';
 import './styles/commerce.css';
 
@@ -115,7 +118,9 @@ export default function AppRoutes({ access, onShopperSignIn, onRetrySession }) {
         <Route path="/cart" element={<Cart />} />
         <Route path="/checkout" element={<Checkout />} />
         <Route path="/checkout/review" element={<CheckoutReview />} />
-        <Route path="/orders/:id/confirmation" element={<OrderAcknowledgement />} />
+        <Route path="/orders" element={<Orders key={key} />} />
+        <Route path="/orders/:id" element={<Tracking key={key} />} />
+        <Route path="/orders/:id/confirmation" element={<Confirmation key={key} />} />
       </Route>
       <Route element={<RequireRole role="admin" access={access} onRetry={onRetrySession} />}>
         <Route path="/admin" element={<AdminHome />} />

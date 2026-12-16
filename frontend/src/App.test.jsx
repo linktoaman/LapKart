@@ -49,7 +49,8 @@ beforeEach(async () => {
       || path.startsWith('/api/v1/compare?')) {
       return fetchCatalog(path, options);
     }
-    if (path.startsWith('/api/v1/cart') || path.startsWith('/api/v1/checkout/')) {
+    if (path.startsWith('/api/v1/cart') || path.startsWith('/api/v1/checkout/')
+      || path === '/api/v1/orders' || path.startsWith('/api/v1/orders/')) {
       return fetchCommerce(path, options);
     }
     return fetchAccess(path, options);
@@ -412,7 +413,7 @@ test('scrubs the link fragment and redeems only when the shopper selects Continu
   }));
   expect(document.querySelector('h1').textContent).toBe('Welcome to LapKart');
   expect(Array.from(document.querySelectorAll('nav a'), (link) => link.textContent))
-    .toEqual(['Home', 'Compare (0)', 'Cart (0)']);
+    .toEqual(['Home', 'Compare (0)', 'Cart (0)', 'My orders']);
   expect(document.querySelector('nav button').textContent).toBe('Sign out');
 });
 
@@ -584,6 +585,12 @@ function mockCheckout(outcomes) {
     if (path === '/api/v1/checkout/quote') {
       return Response.json({ ...cart, quote_reference: 'reviewed_quote' });
     }
+    if (path === '/api/v1/orders/order-atlas' && placed) {
+      return Response.json({
+        ...cart, id: 'order-atlas', status: 'Placed', final_total_minor: cart.total_minor,
+        fictional_details: submissions.at(-1).payload.fictional_details,
+      });
+    }
     if (path === '/api/v1/checkout/orders') {
       submissions.push({
         key: options.headers.get('Idempotency-Key'),
@@ -726,4 +733,90 @@ test('requires a fresh review after an idempotency key conflict', async () => {
   expect(submissions[1].key).not.toBe(submissions[0].key);
   expect(submissions[1].payload).toEqual(submissions[0].payload);
   expect(document.querySelector('h1').textContent).toBe('Simulated order placed');
+});
+
+/** 71d309987d9f42329786da195a357acd TASK-002 AC-002: Verify fresh status and saved snapshots. */
+test('reloads the saved tracking status and uses purchase snapshots in confirmation', async () => {
+  const order = {
+    id: 'order-snapshots', status: 'Packed', currency: 'USD',
+    subtotal_minor: 150000, discount_minor: 5000, final_total_minor: 145000,
+    lines: [{ product_id: 'atlas', name: 'Atlas at purchase', quantity: 2, unit_price_minor: 75000 }],
+    fictional_details: {
+      customer_name: 'Avery Example', street: '123 Imaginary Lane', city: 'Sample City',
+      postal_code: '00000',
+    },
+  };
+  const detailPath = `/api/v1/orders/${order.id}`;
+  const trackingPath = `/orders/${order.id}`;
+  fetchCommerce.mockImplementation(async (path) => {
+    if (path === detailPath) {
+      return Response.json(order);
+    }
+    return Response.json({ lines: [] });
+  });
+
+  const currentStep = () => document.querySelector('[aria-current="step"] strong')?.textContent;
+  await openPreview(trackingPath);
+  expect(currentStep()).toBe('Packed');
+  expect(document.activeElement).toBe(document.querySelector('h1'));
+  expect(Array.from(document.querySelectorAll('ol li strong'), (node) => node.textContent))
+    .toEqual(['Placed', 'Packed', 'Shipped', 'Delivered']);
+
+  order.status = 'Shipped';
+  await openPreview(trackingPath, 'reload');
+  expect(currentStep()).toBe('Shipped');
+  expect(document.querySelector('#order-progress-title + [role="status"]').textContent)
+    .toBe('Current status: Shipped');
+
+  await openPreview(`${trackingPath}/confirmation`);
+  expect(document.querySelector('h1').textContent).toBe('Simulated order placed');
+  expect(document.querySelector('main [role="status"]').textContent)
+    .toBe('Current status: Shipped');
+  expect(document.querySelector('[aria-label="Purchased items"]').textContent)
+    .toMatch(/Atlas at purchase.*2 × \$750\.00.*\$1,500\.00/);
+  expect(document.querySelector('[aria-label="Order summary"]').textContent)
+    .toMatch(/Subtotal\$1,500\.00Discounts−\$50\.00Total\$1,450\.00/);
+  expect(document.querySelector('[aria-label="Fictional delivery address"]').textContent)
+    .toMatch(/Avery Example.*123 Imaginary Lane.*Sample City.*00000/);
+  expect(fetchCatalog).not.toHaveBeenCalled();
+
+  order.status = 'Delivered';
+  await clickMainLink('Track order');
+  expect(currentStep()).toBe('Delivered');
+  const detailReads = fetchCommerce.mock.calls.filter(([path]) => path === detailPath);
+  expect(detailReads).toHaveLength(4);
+  expect(detailReads.at(-1)[1]).toEqual(expect.objectContaining({
+    method: 'GET', credentials: 'same-origin', cache: 'no-store',
+  }));
+});
+
+test('shows shopper orders, retries detail reads, and presents a neutral not-found state', async () => {
+  const orderId = 'not-available';
+  const detailPath = `/api/v1/orders/${orderId}`;
+  const getOrder = jest.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  fetchCommerce.mockImplementation(async (path) => {
+    if (path === '/api/v1/orders') {
+      return Response.json([
+        { id: orderId, status: 'Packed', currency: 'USD', final_total_minor: 2500 },
+      ]);
+    }
+    if (path === detailPath) {
+      return getOrder();
+    }
+    return Response.json({ lines: [] });
+  });
+
+  await openPreview('/orders');
+  expect(document.querySelector('h1').textContent).toBe('My orders');
+  expect(document.querySelector('main li').textContent).toMatch(/not-available.*Packed.*\$25\.00/);
+  await clickMainLink(`Track order ${orderId}`);
+  expect(document.querySelector('main [role="status"]').textContent)
+    .toBe('We could not load order information. Please try again.');
+  await act(async () => checkoutButton('Retry').click());
+  expect(document.querySelector('main [role="status"]').textContent).toBe('Order not found.');
+  expect(document.querySelector('[aria-label="Purchased items"]')).toBeNull();
+  await clickMainLink('Back to my orders');
+  expect(document.querySelector('h1').textContent).toBe('My orders');
 });

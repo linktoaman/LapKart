@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { priceLabel } from '../api/catalog.js';
 import { Button, LiveStatus } from '../components/AsyncState.jsx';
 import OrderSummary from '../components/OrderSummary.jsx';
@@ -110,23 +110,6 @@ export default function CheckoutReview() {
           </OrderSummary>
         </div>
       )}
-    </section>
-  );
-}
-
-export function OrderAcknowledgement() {
-  const { id } = useParams();
-  const { checkout } = useCart();
-  const placed = checkout.orderId !== null && checkout.orderId === id;
-
-  return (
-    <section className="card commerce-stack" aria-labelledby="page-title">
-      <h1 id="page-title" tabIndex={-1}>
-        {placed ? 'Simulated order placed' : 'Order confirmation unavailable'}
-      </h1>
-      {placed ? <LiveStatus tone="success">Order ID: {id}</LiveStatus>
-        : <p>This view can only confirm an order just placed in this shopping session.</p>}
-      <div><Link className="button button--secondary" to="/catalog">Continue shopping</Link></div>
     </section>
   );
 }

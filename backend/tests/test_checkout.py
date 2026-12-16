@@ -30,6 +30,7 @@ from api.db import Base
 from api.errors import ApiError
 from api.main import create_app
 from api.orders.models import order_line, order_submission, shopper_order
+from api.orders.service import read_order
 
 _DETAILS = {
     "customer_name": " Preview Shopper ",
@@ -228,3 +229,87 @@ async def test_checkout_rejects_unexpected_input(app, sessions):
     check.assertNotIn("unapproved input", response.text)
     async with sessions() as database:
         check.assertEqual(await _order_counts(database), [0, 0, 0])
+
+
+@pytest.mark.asyncio
+async def test_owned_snapshot_survives_unlisting(sessions):
+    """FEAT-005/TASK-001/AC-001: unlisting preserves the owned snapshot."""
+    check = TestCase()
+    owner, payload = await _prepare(sessions, "snapshot@example.test", 2)
+    placed = await _submit(sessions, owner, payload)
+    async with sessions.begin() as database:
+        await database.execute(update(product).values(
+            published=False, name="New catalog name", price_minor=6900,
+        ))
+
+    async with sessions() as database:
+        receipt = await read_order(database, owner, placed.order_id)
+    check.assertEqual(receipt.id, placed.order_id)
+    check.assertEqual(receipt.subtotal_minor, 5000)
+    check.assertEqual(receipt.discount_minor, 0)
+    check.assertEqual(receipt.final_total_minor, 5000)
+    check.assertEqual(receipt.lines[0].model_dump(), {
+        "product_id": "mouse", "name": "Mouse", "quantity": 2,
+        "unit_price_minor": 2500,
+    })
+    check.assertEqual(
+        receipt.fictional_details.customer_name, "Preview Shopper",
+    )
+
+
+@pytest.mark.asyncio
+async def test_order_routes_are_private_and_show_committed_status(
+    app, sessions,
+):
+    """FEAT-005/TASK-001: verify the private list and detail contract."""
+    check = TestCase()
+    owner, payload = await _prepare(sessions, "owner@example.test")
+    placed = await _submit(sessions, owner, payload)
+    other, other_payload = await _prepare(sessions, "other@example.test")
+    other_order = await _submit(sessions, other, other_payload)
+    detail_path = f"/api/v1/orders/{placed.order_id}"
+    async with sessions.begin() as database:
+        secret = await create_session(
+            database, Identity(role="shopper", shopper_id=owner),
+            old_secret=None, ttl=600,
+        )
+        await database.execute(
+            update(shopper_order).where(shopper_order.c.id == placed.order_id)
+            .values(status="Cancelled", fictional_details={
+                **payload.fictional_details.model_dump(),
+                "email": "owner@example.test", "audit_reason": "internal",
+            })
+        )
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="https://testserver",
+    ) as client:
+        check.assertEqual((await client.get(detail_path)).status_code, 401)
+        client.cookies.set(SESSION_COOKIE, secret)
+        summary = await client.get("/api/v1/orders")
+        detail = await client.get(detail_path)
+        hidden = await client.get(f"/api/v1/orders/{other_order.order_id}")
+        missing = await client.get("/api/v1/orders/unknown")
+
+    check.assertEqual((summary.status_code, detail.status_code), (200, 200))
+    for response in (summary, detail):
+        check.assertEqual(
+            response.headers["cache-control"], "private, no-store",
+        )
+    check.assertEqual(summary.json(), [{
+        "id": placed.order_id, "status": "Cancelled",
+        "final_total_minor": 2500, "currency": "USD",
+        "placed_at": detail.json()["placed_at"],
+    }])
+    check.assertEqual(detail.json()["status"], "Cancelled")
+    check.assertEqual(
+        detail.json()["fictional_details"],
+        payload.fictional_details.model_dump(),
+    )
+    for response in (hidden, missing):
+        check.assertEqual(response.status_code, 404)
+        check.assertEqual(response.headers["cache-control"], "no-store")
+    hidden_error, missing_error = hidden.json(), missing.json()
+    hidden_error.pop("correlation_id")
+    missing_error.pop("correlation_id")
+    check.assertEqual(hidden_error, missing_error)
