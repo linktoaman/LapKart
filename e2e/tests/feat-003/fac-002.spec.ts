@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
-import { compareButton, comparisonTable, expectColumns, shortlist, test } from '../../support/comparison';
-import { openStorefront } from '../../support/storefront';
+import {
+  compareButton, comparisonTable, expectColumns, openAnonymousComparisonStorefront, shortlist, test,
+} from '../../support/comparison';
 
 test('The shopper replaces a laptop after reaching the three-model limit', {
   tag: ['@FEAT-003', '@FAC-002'],
@@ -11,8 +12,8 @@ test('The shopper replaces a laptop after reaching the three-model limit', {
   const asus = comparison.product('asus-summit-17');
   const table = comparisonTable(page);
 
-  await test.step('Given a signed-in shopper has selected Dell Alder 14, HP Cove 15, and Lenovo Vale 13 for comparison', async () => {
-    await openStorefront(page);
+  await test.step('Given an anonymous visitor selects Dell Alder 14, HP Cove 15, and Lenovo Vale 13 from the public catalog', async () => {
+    await openAnonymousComparisonStorefront(page);
     await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();
     for (const laptop of [dell, hp, lenovo]) await compareButton(page, laptop).click();
     await expect(shortlist(page, 3)).toBeVisible();

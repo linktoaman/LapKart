@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
+import { expectFreshVisitor, openStorefront } from './storefront';
 
 type SpecValue = string | number | string[] | null;
 
@@ -81,6 +82,12 @@ export const test = base.extend<{ comparison: Comparison }>({
 export function shortlist(page: Page, count: number) {
   return page.getByRole('navigation', { name: 'Primary navigation' })
     .getByRole('link', { name: `Compare (${count})`, exact: true });
+}
+
+export async function openAnonymousComparisonStorefront(page: Page) {
+  await expectFreshVisitor(page);
+  await openStorefront(page);
+  await expect(shortlist(page, 0)).toBeVisible();
 }
 
 export function compareButton(page: Page, product: Product) {

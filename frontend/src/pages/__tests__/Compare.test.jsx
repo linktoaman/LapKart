@@ -4,14 +4,18 @@ import { JSDOM } from 'jsdom';
 import { act, StrictMode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import request from '../../api/client.js';
+import App from '../../App.jsx';
 import { CompareToggle } from '../../components/catalog/ProductCard.jsx';
 import { CompareContext, useCompareState } from '../../state/compare.js';
 import Compare from '../Compare.jsx';
 
 jest.mock('../../api/client.js', () => ({ __esModule: true, default: jest.fn() }));
+jest.mock('../../components/catalog/catalog.css', () => ({}));
+jest.mock('../../styles/commerce.css', () => ({}));
 
 const laptops = ['Atlas', 'Birch', 'Cedar', 'Dune'].map((name) => ({
-  id: name.toLowerCase(), name, type: 'laptop', published: true, images: [], currency: 'USD',
+  id: name.toLowerCase(), name, type: 'laptop', published: true, specs: {},
+  images: [], currency: 'USD',
 }));
 const [atlas, birch, cedar, dune] = laptops;
 const accessory = { id: 'sleeve', name: 'Sleeve', type: 'accessory' };
@@ -57,7 +61,7 @@ let root;
 let originalNavigator;
 
 beforeEach(async () => {
-  dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/compare' });
+  dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' });
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
   originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -69,16 +73,23 @@ beforeEach(async () => {
 
   const { createRoot } = await import('react-dom/client');
   root = createRoot(document.getElementById('root'));
+});
+
+async function mount(element, path) {
   await act(async () => {
     root.render(
       <StrictMode>
-        <MemoryRouter initialEntries={['/compare']}>
-          <ComparePilot />
+        <MemoryRouter initialEntries={[path]}>
+          {element}
         </MemoryRouter>
       </StrictMode>,
     );
   });
-});
+}
+
+function openComparison() {
+  return mount(<ComparePilot />, '/compare');
+}
 
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -114,7 +125,8 @@ function compareRows() {
   ));
 }
 
-test('shows browse guidance without requesting a comparison for an empty shortlist', () => {
+test('shows browse guidance without requesting a comparison for an empty shortlist', async () => {
+  await openComparison();
   expect(document.querySelector('[role="status"]').textContent).toMatch(/shortlist is empty/i);
   expect(document.querySelector('a[href="/catalog"]').textContent).toBe('Browse laptops');
   expect(compareRegion()).toBeNull();
@@ -123,6 +135,7 @@ test('shows browse guidance without requesting a comparison for an empty shortli
 
 test('shows a single laptop without a table and gives keyboard focus a place after removal',
   async () => {
+    await openComparison();
     request.mockResolvedValue(atlas);
     await select(atlas);
 
@@ -151,6 +164,7 @@ test.each([
     ram: ['32 GB', 'Unavailable', '16 GB'],
   },
 ])('keeps each price and spec under its own laptop column', async ({ products, prices, ram }) => {
+  await openComparison();
   request.mockResolvedValue(comparison(products));
   await select(...products);
 
@@ -162,6 +176,7 @@ test.each([
 });
 
 test('uses a focusable horizontal scroll region with sticky labels for narrow layouts', async () => {
+  await openComparison();
   const style = document.createElement('style');
   style.textContent = readFileSync('src/components/catalog/compare.css', 'utf8');
   document.head.append(style);
@@ -178,6 +193,7 @@ test('uses a focusable horizontal scroll region with sticky labels for narrow la
 });
 
 test('does not add duplicate or fourth columns and offers no accessory toggle', async () => {
+  await openComparison();
   request.mockResolvedValueOnce(atlas);
   request.mockResolvedValue(comparison([atlas, birch, cedar]));
   await select(atlas);
@@ -194,6 +210,7 @@ test('does not add duplicate or fourth columns and offers no accessory toggle', 
 });
 
 test('reconciles a removed catalog selection and reloads the remaining laptop', async () => {
+  await openComparison();
   const atlasPath = `${apiPrefix}/products/atlas`;
   const birchPath = `${apiPrefix}/products/birch`;
   const missing = Object.assign(new Error('Not found'), { status: 404 });
@@ -211,4 +228,52 @@ test('reconciles a removed catalog selection and reloads the remaining laptop', 
   expect(document.body.textContent).toContain('1 of 3 laptops selected');
   expect(document.querySelector('a[href="/products/atlas"]')).not.toBeNull();
   expect(compareRegion()).toBeNull();
+});
+
+/** FEAT-003 TASK-002 AC-002: Verify public comparison and recommendations without identity. */
+test('compares laptops and shows a verified recommendation from an anonymous storefront', async () => {
+  const reason = 'Fits within the sleeve dimensions.';
+  const publicResponses = new Map([
+    ['/api/health', { status: 'ok' }],
+    [`${apiPrefix}/cart`, { lines: [] }],
+    [`${apiPrefix}/home`, { featured_products: [], popular_brands: [], categories: [], offers: [] }],
+    [`${apiPrefix}/products`, { items: laptops, total: laptops.length, page: 1, page_size: 24 }],
+    [`${apiPrefix}/compare`, comparison([atlas, birch])],
+    [`${apiPrefix}/products/atlas`, atlas],
+    [`${apiPrefix}/products/atlas/compatible-accessories`, [
+      { id: accessory.id, reason, rule_version: 'pilot-1' },
+    ]],
+    [`${apiPrefix}/products/sleeve`, {
+      ...accessory, published: true, images: [], specs: {}, currency: 'USD',
+    }],
+  ]);
+  const requestPath = (path) => new URL(path, window.location.origin).pathname;
+  request.mockImplementation(async (path) => publicResponses.get(requestPath(path)));
+
+  expect(document.cookie).toBe('');
+  expect(window.localStorage.length).toBe(0);
+  expect(window.sessionStorage.length).toBe(0);
+  await mount(<App />, '/');
+
+  const compareLink = document.querySelector('nav a[href="/compare"]');
+  expect(compareLink.textContent).toBe('Compare (0)');
+  await act(async () => document.querySelector('main a[href="/catalog"]').click());
+  await select(atlas, birch);
+  expect(compareLink.textContent).toBe('Compare (2)');
+  await act(async () => compareLink.click());
+
+  expect(compareRows()).toEqual([
+    ['Price', usd.format(500), 'Unavailable'], ['RAM', 'Unavailable', '16 GB'],
+  ]);
+  expect(request).toHaveBeenCalledWith(comparePath([atlas, birch]), expect.anything());
+  await act(async () => compareRegion().querySelector('a[href="/products/atlas"]').click());
+
+  const recommendations = document.querySelectorAll('.recommendation-item article');
+  expect(recommendations).toHaveLength(1);
+  expect(recommendations[0].textContent).toContain(accessory.name);
+  expect(recommendations[0].textContent).toContain(reason);
+  expect(request).toHaveBeenCalledWith(`${apiPrefix}/products/atlas/compatible-accessories`,
+    expect.anything());
+  expect(request.mock.calls.filter(([path]) => !publicResponses.has(requestPath(path))))
+    .toEqual([]);
 });
