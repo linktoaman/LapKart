@@ -6,6 +6,7 @@ import AppRoutes from '../../routes.jsx';
 import ProductDetail from '../ProductDetail.jsx';
 
 jest.mock('../../components/catalog/catalog.css', () => ({}));
+jest.mock('../../styles/commerce.css', () => ({}));
 
 const productsPath = '/api/v1/products';
 const shopperAccess = {
