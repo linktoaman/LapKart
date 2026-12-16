@@ -43,6 +43,32 @@ contain explicitly safe references. For same-origin frontend integration,
 proxy `/api` to FastAPI in Vite development and route `/api` to FastAPI on the
 same HTTPS origin as the built frontend in managed environments.
 
+## Cart and checkout review
+
+Apply `alembic upgrade head` to install `003_cart` and `004_orders` before
+using checkout. Cart quantities never reserve stock. Unavailable lines
+stay in the cart but do not count toward the subtotal. Stock conflicts use
+the shared error envelope; `allowed_quantity` and `available_quantity` are
+decimal strings. The cart currency is null when no listed lines remain.
+Quotes use the same breakdown, with zero discounts and no tax or delivery
+fees. A fresh quote replaces the shopper's last review.
+
+`POST /api/v1/checkout/orders` requires a shopper session, `X-CSRF-Token`, and
+`Idempotency-Key`. Send `quote_reference`, `simulated_outcome` (`success` or
+`decline`), and `fictional_details` (`customer_name`, `street`, `city`, and
+`postal_code`). These fields are preview-only scaffolding pending OQ-007 and
+ARC-OQ-008. Never send real addresses or payment credentials.
+
+A successful placement returns HTTP 201 with `order_id` and status `Placed`.
+Retry an uncertain submission with the original key and unchanged request.
+Failures distinguish `invalid_details`, `stale_quote`, `stock_conflict`,
+`simulated_decline`, and `idempotency_key_conflict`. After a decline, use a
+new key for an intentional retry. After a stale quote, review a new quote.
+
+Catalog writers that touch multiple product rows must use `lock_products`
+to acquire locks in the same ascending order as placement. Built-in closeout
+purges the order snapshots and successful keys along with carts and quotes.
+
 ## Catalog and private media
 
 Apply `alembic upgrade head` and load only approved retailer data before
@@ -106,6 +132,12 @@ The concurrent redemption integration test uses a temporary SQLite database
 by default. To exercise PostgreSQL, set `ACCESS_TEST_POSTGRES_URL` to a
 disposable database with permission to create and drop schemas; the test
 migrates and removes its own isolated schema.
+
+The checkout contention and rollback tests require real PostgreSQL. Set
+`CHECKOUT_TEST_POSTGRES_URL` (or reuse `ACCESS_TEST_POSTGRES_URL`) to include
+them in `pytest` discovery. Run `pytest tests/test_checkout_postgres.py` to
+check them on their own. Each case migrates and drops its own schema; without
+a test database URL, ordinary test discovery does not include these cases.
 
 The shopper link sends its credential as a fragment. The landing page strips
 it from the address bar and submits it as a form only after confirmation. The

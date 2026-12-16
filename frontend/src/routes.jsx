@@ -3,12 +3,16 @@ import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router
 import request from './api/client.js';
 import AsyncState, { Card } from './components/AsyncState.jsx';
 import Access, { StaffAccess } from './pages/Access.jsx';
+import Cart from './pages/Cart.jsx';
 import Catalog from './pages/Catalog.jsx';
+import Checkout from './pages/Checkout.jsx';
+import CheckoutReview, { OrderAcknowledgement } from './pages/CheckoutReview.jsx';
 import Compare from './pages/Compare.jsx';
 import Home from './pages/Home.jsx';
 import LinkLanding from './pages/LinkLanding.jsx';
 import ProductDetail from './pages/ProductDetail.jsx';
 import './components/catalog/catalog.css';
+import './styles/commerce.css';
 
 function ServiceStatus() {
   const [state, setState] = useState('loading');
@@ -108,6 +112,10 @@ export default function AppRoutes({ access, onShopperSignIn, onRetrySession }) {
         <Route path="/accessories" element={<Catalog type="accessory" />} />
         <Route path="/compare" element={<Compare />} />
         <Route path="/products/:id" element={<ProductDetail />} />
+        <Route path="/cart" element={<Cart />} />
+        <Route path="/checkout" element={<Checkout />} />
+        <Route path="/checkout/review" element={<CheckoutReview />} />
+        <Route path="/orders/:id/confirmation" element={<OrderAcknowledgement />} />
       </Route>
       <Route element={<RequireRole role="admin" access={access} onRetry={onRetrySession} />}>
         <Route path="/admin" element={<AdminHome />} />

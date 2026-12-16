@@ -65,7 +65,12 @@ export function createApiClient({ getCsrfToken, onSessionExpired, expectRedirect
       throw new ApiError('Sign-in is required to continue.', response.status);
     }
     if (!response.ok) {
-      throw new ApiError('LapKart could not complete the request.', response.status);
+      const error = new ApiError('LapKart could not complete the request.', response.status);
+      const details = await response.json().catch(() => null);
+      signal?.throwIfAborted();
+      error.code = details?.code;
+      error.items = Array.isArray(details?.items) ? details.items : undefined;
+      throw error;
     }
     if (expectRedirect) {
       throw new ApiError('LapKart returned an unexpected response.', response.status);

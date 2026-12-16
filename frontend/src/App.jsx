@@ -71,7 +71,7 @@ function useSession() {
         }
       } catch {
         if (!controller.signal.aborted) {
-          setAccess({ status: 'error', session: null });
+          setAccess((previous) => ({ ...previous, status: 'error' }));
         }
       }
     }
@@ -115,7 +115,7 @@ function useSession() {
   }
 
   function retrySession() {
-    setAccess({ status: 'loading', session: null });
+    setAccess((previous) => ({ ...previous, status: 'loading' }));
     setAttempt((previous) => previous + 1);
   }
 
@@ -143,17 +143,20 @@ export default function App() {
   const {
     access, updateSession, sessionEpoch, signOutStatus, handleSignOut, retrySession,
   } = useSession();
-  const role = access.session?.role ?? 'guest';
+  const activeSession = access.status === 'ready' ? access.session : null;
+  const shopperCsrfToken = access.session?.role === 'shopper'
+    ? access.session.csrfToken : undefined;
 
   return (
     <AppShell
       sessionEpoch={sessionEpoch}
-      role={role}
+      shopperCsrfToken={shopperCsrfToken}
+      role={activeSession?.role ?? 'guest'}
       navigationByRole={navigation}
-      onSignOut={access.session ? handleSignOut : undefined}
+      onSignOut={activeSession ? handleSignOut : undefined}
       signingOut={signOutStatus === 'pending'}
     >
-      {signOutStatus === 'error' && access.session && (
+      {signOutStatus === 'error' && activeSession && (
         <LiveStatus tone="error">Could not sign out. Please try again.</LiveStatus>
       )}
       <ErrorBoundary key={`${pathname}:${sessionEpoch}`} FallbackComponent={RouteError}>

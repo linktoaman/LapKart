@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import App from './App.jsx';
 
 jest.mock('./components/catalog/catalog.css', () => ({}));
+jest.mock('./styles/commerce.css', () => ({}));
 
 const sessionPath = '/api/v1/access/session';
 const emptyHome = { featured_products: [], popular_brands: [], categories: [], offers: [] };
@@ -14,6 +15,7 @@ let root;
 let fetchHealth;
 let fetchAccess;
 let fetchCatalog;
+let fetchCommerce;
 let session;
 let originalNavigator;
 const originalFormData = globalThis.FormData;
@@ -32,6 +34,7 @@ beforeEach(async () => {
   session = { role: 'shopper', csrf_token: 'shopper-forgery-token' };
   fetchHealth = jest.fn(async () => Response.json({ status: 'ok' }));
   fetchCatalog = jest.fn(async () => Response.json(emptyHome));
+  fetchCommerce = jest.fn(async () => Response.json({ lines: [] }));
   fetchAccess = jest.fn(async (path) => {
     if (path === sessionPath) {
       return Response.json(session);
@@ -45,6 +48,9 @@ beforeEach(async () => {
     if (path === '/api/v1/home' || path.startsWith('/api/v1/products')
       || path.startsWith('/api/v1/compare?')) {
       return fetchCatalog(path, options);
+    }
+    if (path.startsWith('/api/v1/cart') || path.startsWith('/api/v1/checkout/')) {
+      return fetchCommerce(path, options);
     }
     return fetchAccess(path, options);
   });
@@ -406,7 +412,7 @@ test('scrubs the link fragment and redeems only when the shopper selects Continu
   }));
   expect(document.querySelector('h1').textContent).toBe('Welcome to LapKart');
   expect(Array.from(document.querySelectorAll('nav a'), (link) => link.textContent))
-    .toEqual(['Home', 'Compare (0)']);
+    .toEqual(['Home', 'Compare (0)', 'Cart (0)']);
   expect(document.querySelector('nav button').textContent).toBe('Sign out');
 });
 
@@ -554,4 +560,170 @@ test('retries only the session check after the credential is redeemed', async ()
     sessionPath, '/api/v1/access/shopper/redeem', sessionPath, sessionPath,
   ]);
   expect(document.querySelector('h1').textContent).toBe('Welcome to LapKart');
+});
+
+function mockCheckout(outcomes) {
+  const cart = {
+    revision: 1,
+    currency: 'USD',
+    subtotal_minor: 100000,
+    discount_minor: 0,
+    total_minor: 100000,
+    lines: [{
+      product_id: 'atlas', name: 'Atlas', quantity: 1, available: true,
+      unit_price_minor: 100000, line_total_minor: 100000,
+    }],
+  };
+  let placed = false;
+  let outcomeIndex = 0;
+  const submissions = [];
+  fetchCommerce.mockImplementation(async (path, options) => {
+    if (path === '/api/v1/cart') {
+      return Response.json(placed ? { ...cart, lines: [] } : cart);
+    }
+    if (path === '/api/v1/checkout/quote') {
+      return Response.json({ ...cart, quote_reference: 'reviewed_quote' });
+    }
+    if (path === '/api/v1/checkout/orders') {
+      submissions.push({
+        key: options.headers.get('Idempotency-Key'),
+        csrfToken: options.headers.get('X-CSRF-Token'),
+        payload: JSON.parse(options.body),
+      });
+      const outcome = outcomes[outcomeIndex];
+      outcomeIndex += 1;
+      const result = await outcome;
+      if (result === 'network_error') {
+        throw new Error('Connection lost');
+      }
+      if (result !== 'success') {
+        return Response.json({ code: result }, { status: 409 });
+      }
+      placed = true;
+      return Response.json({ status: 'Placed', order_id: 'order-atlas' });
+    }
+    throw new Error(`Unexpected commerce request: ${path}`);
+  });
+  return submissions;
+}
+
+function checkoutButton(label) {
+  const button = Array.from(document.querySelectorAll('main button'))
+    .find((node) => node.textContent.trim() === label);
+  expect(button).toBeDefined();
+  return button;
+}
+
+async function submitCheckout(label) {
+  const button = checkoutButton(label);
+  await act(async () => {
+    button.focus();
+    button.form.requestSubmit(button);
+  });
+}
+
+/** 1d7e1f98dd3c4c73a15df62a99b34028 TASK-003 AC-003: Focus a required field and retry a decline with the same cart and details. */
+test('focuses the required field and retries a declined simulated order without rebuilding the cart', async () => {
+  const submissions = mockCheckout(['simulated_decline', 'success']);
+  await openPreview('/cart');
+  await clickMainLink('Continue to checkout');
+  await act(async () => checkoutButton('Fill with fictional sample details').click());
+
+  const name = document.querySelector('[name="customer_name"]');
+  const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+  async function enterName(value) {
+    await act(async () => {
+      setValue.call(name, value);
+      name.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+  }
+
+  await enterName('');
+  await submitCheckout('Review order');
+  expect(document.activeElement).toBe(name);
+  expect(document.getElementById(name.getAttribute('aria-describedby')).textContent)
+    .toBe('This field is required.');
+  expect(submissions).toHaveLength(0);
+
+  await enterName('Fictional Shopper');
+  await submitCheckout('Review order');
+  await act(async () => document.querySelector('[value="decline"]').click());
+  await submitCheckout('Place simulated order');
+  expect(document.activeElement.textContent).toMatch(/declined.*cart and fictional details were kept/i);
+  expect(document.querySelector('main').textContent).toContain('Fictional Shopper');
+  expect(document.querySelector('nav a[href="/cart"]').textContent).toBe('Cart (1)');
+
+  await act(async () => document.querySelector('[value="success"]').click());
+  await submitCheckout('Place simulated order');
+  expect(submissions).toHaveLength(2);
+  expect(submissions[0].key).toBeTruthy();
+  expect(submissions[1].key).not.toBe(submissions[0].key);
+  expect(submissions[1].csrfToken).toBe(session.csrf_token);
+  expect(submissions[1].payload).toEqual({ ...submissions[0].payload, simulated_outcome: 'success' });
+  expect(document.querySelector('h1').textContent).toBe('Simulated order placed');
+  expect(document.querySelector('main').textContent).toContain('Order ID: order-atlas');
+  expect(document.querySelector('nav a[href="/cart"]').textContent).toBe('Cart (0)');
+  expect(window.localStorage.length).toBe(0);
+});
+
+test('replays the original placement after a temporary session-check failure', async () => {
+  const submissions = mockCheckout(['network_error', 'success']);
+  await openPreview('/checkout');
+  await act(async () => checkoutButton('Fill with fictional sample details').click());
+  await submitCheckout('Review order');
+  await submitCheckout('Place simulated order');
+  expect(document.querySelector('fieldset').disabled).toBe(true);
+  expect(document.querySelector('main').textContent).toMatch(/could not confirm/);
+
+  fetchAccess.mockRejectedValueOnce(new Error('Session check unavailable'));
+  await act(async () => window.dispatchEvent(new window.Event('focus')));
+  expect(document.querySelector('main').textContent).toMatch(/could not check your session/);
+  expect(document.querySelector('nav a[href="/cart"]')).toBeNull();
+
+  await act(async () => checkoutButton('Retry').click());
+  await submitCheckout('Check order status');
+  expect(submissions).toHaveLength(2);
+  expect(submissions[1]).toEqual(submissions[0]);
+  expect(document.querySelector('h1').textContent).toBe('Simulated order placed');
+});
+
+test('acknowledges a pending placement after leaving the review page', async () => {
+  let resolveOrder;
+  const pendingOrder = new Promise((resolve) => {
+    resolveOrder = resolve;
+  });
+  const submissions = mockCheckout([pendingOrder]);
+  await openPreview('/checkout');
+  await act(async () => checkoutButton('Fill with fictional sample details').click());
+  await submitCheckout('Review order');
+  await submitCheckout('Place simulated order');
+  expect(submissions).toHaveLength(1);
+
+  await act(async () => document.querySelector('nav a[href="/cart"]').click());
+  expect(document.querySelector('h1').textContent).toBe('Your cart');
+  await act(async () => resolveOrder('success'));
+
+  expect(document.querySelector('h1').textContent).toBe('Simulated order placed');
+  expect(document.querySelector('main').textContent).toContain('Order ID: order-atlas');
+});
+
+test('requires a fresh review after an idempotency key conflict', async () => {
+  const submissions = mockCheckout(['idempotency_key_conflict', 'success']);
+  await openPreview('/checkout');
+  await act(async () => checkoutButton('Fill with fictional sample details').click());
+  await submitCheckout('Review order');
+  await submitCheckout('Place simulated order');
+
+  expect(document.querySelector('main').textContent).toMatch(/start a fresh review/i);
+  expect(document.querySelector('main button[type="submit"]')).toBeNull();
+  expect(document.querySelector('nav a[href="/cart"]').textContent).toBe('Cart (1)');
+  await clickMainLink('Back to fictional details');
+  expect(document.querySelector('[name="customer_name"]').value).toBe('Avery Example');
+  await submitCheckout('Review order');
+  await submitCheckout('Place simulated order');
+
+  expect(submissions).toHaveLength(2);
+  expect(submissions[1].key).not.toBe(submissions[0].key);
+  expect(submissions[1].payload).toEqual(submissions[0].payload);
+  expect(document.querySelector('h1').textContent).toBe('Simulated order placed');
 });

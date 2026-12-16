@@ -1,5 +1,6 @@
 """Read catalog listings through the shared publication policy."""
 
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlencode
 
@@ -26,6 +27,18 @@ from api.catalog.schemas import (
     Product,
     ProductSpecs,
 )
+
+
+async def lock_products(
+    database: AsyncSession, product_ids: Sequence[str] | Select[tuple[str]],
+) -> None:
+    """Acquire checkout and catalog write locks in ascending product order."""
+    await database.execute(
+        select(product.c.id)
+        .where(product.c.id.in_(product_ids))
+        .order_by(product.c.id)
+        .with_for_update(of=product)
+    )
 
 
 def published_products(*columns: Any) -> Select:

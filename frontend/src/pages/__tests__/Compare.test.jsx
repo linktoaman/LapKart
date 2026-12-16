@@ -155,7 +155,7 @@ test.each([
   await select(...products);
 
   expect(request).toHaveBeenCalledWith(comparePath(products), expect.anything());
-  const headers = compareRegion().querySelectorAll('thead th[scope="col"] a');
+  const headers = compareRegion().querySelectorAll('thead th[scope="col"] a[href^="/products/"]');
   expect(Array.from(headers, (link) => link.textContent)).toEqual(products.map(({ name }) => name));
   expect(compareRows()).toEqual([['Price', ...prices], ['RAM', ...ram]]);
   expect(compareRegion().querySelectorAll('tbody th[scope="row"]')).toHaveLength(2);
@@ -190,7 +190,7 @@ test('does not add duplicate or fourth columns and offers no accessory toggle', 
   expect(toggle(dune).getAttribute('aria-pressed')).toBe('false');
   expect(request).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenCalledWith(comparePath([atlas, birch, cedar]), expect.anything());
-  expect(compareRegion().querySelectorAll('thead th[scope="col"] a')).toHaveLength(3);
+  expect(compareRegion().querySelectorAll('thead th[scope="col"] a[href^="/products/"]')).toHaveLength(3);
 });
 
 test('reconciles a removed catalog selection and reloads the remaining laptop', async () => {

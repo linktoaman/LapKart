@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { useEffect, useEffectEvent, useRef } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { CartContext, useCart, useCartSession } from '../state/cart.js';
 import { CompareContext, useCompare, useCompareState } from '../state/compare.js';
 import { Button } from './AsyncState.jsx';
 
@@ -13,6 +14,29 @@ function CompareSession({ children }) {
 function CompareLink() {
   const { ids } = useCompare();
   return <NavLink to="/compare" end>Compare ({ids.length})</NavLink>;
+}
+
+function CartSession({ csrfToken, children }) {
+  const cart = useCartSession(csrfToken);
+  const { orderId } = cart.checkout;
+  const navigate = useNavigate();
+  const showConfirmation = useEffectEvent((id) => {
+    navigate(`/orders/${encodeURIComponent(id)}/confirmation`, { replace: true });
+  });
+
+  useEffect(() => {
+    if (orderId) {
+      showConfirmation(orderId);
+    }
+  }, [orderId]);
+
+  return <CartContext value={cart}>{children}</CartContext>;
+}
+
+function CartLink() {
+  const { cart } = useCart();
+  const quantity = cart?.lines.reduce((sum, line) => sum + line.quantity, 0);
+  return <NavLink to="/cart" end>{quantity === undefined ? 'Cart' : `Cart (${quantity})`}</NavLink>;
 }
 
 function CompareNotice() {
@@ -47,7 +71,7 @@ function Brand({ to }) {
 }
 
 export default function AppShell({
-  children, role, navigationByRole, onSignOut, signingOut, sessionEpoch,
+  children, role, navigationByRole, onSignOut, signingOut, sessionEpoch, shopperCsrfToken,
 }) {
   const { pathname } = useLocation();
   const previousPath = useRef(pathname);
@@ -65,13 +89,19 @@ export default function AppShell({
     }
   }, [pathname]);
 
+  const layout = (
+    <ShellLayout links={links} role={role} onSignOut={onSignOut} signingOut={signingOut}
+      mainRef={mainRef}
+    >
+      {children}
+    </ShellLayout>
+  );
+
   return (
     <CompareSession key={sessionEpoch}>
-      <ShellLayout links={links} role={role} onSignOut={onSignOut} signingOut={signingOut}
-        mainRef={mainRef}
-      >
-        {children}
-      </ShellLayout>
+      {shopperCsrfToken ? (
+        <CartSession key={shopperCsrfToken} csrfToken={shopperCsrfToken}>{layout}</CartSession>
+      ) : layout}
     </CompareSession>
   );
 }
@@ -88,6 +118,7 @@ function ShellLayout({ links, role, onSignOut, signingOut, mainRef, children }) 
               <NavLink key={to} to={to} end>{label}</NavLink>
             ))}
             {role === 'shopper' && <CompareLink />}
+            {role === 'shopper' && <CartLink />}
             {onSignOut && (
               <Button variant="secondary" onClick={onSignOut} disabled={signingOut}>
                 {signingOut ? 'Signing out…' : 'Sign out'}

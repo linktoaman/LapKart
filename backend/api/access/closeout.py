@@ -40,8 +40,10 @@ from api.access.service import (
     provision_invite,
     redeem_link,
 )
+from api.cart.models import cart, cart_item, checkout_quote
 from api.config import Settings
 from api.db import build_engine
+from api.orders.models import order_line, order_submission, shopper_order
 
 
 class CloseoutError(RuntimeError):
@@ -132,6 +134,12 @@ _ACCESS_TARGETS = tuple(
     PurgeTarget(table)
     for table in (link_delivery_job, shopper_link, session, federation_flow)
 )
+_CART_TARGETS = tuple(
+    PurgeTarget(table) for table in (checkout_quote, cart_item, cart)
+)
+_ORDER_TARGETS = tuple(
+    PurgeTarget(table) for table in (order_submission, order_line, shopper_order)
+)
 
 
 def _database_tables(connection: Connection) -> set[str]:
@@ -174,7 +182,10 @@ async def run_closeout(
     if evaluation_signed_off is not True:
         raise CloseoutError("Authorized evaluation sign-off required.")
 
-    targets = (*feature_targets, *_ACCESS_TARGETS, PurgeTarget(invite))
+    targets = (
+        *feature_targets, *_ORDER_TARGETS, *_CART_TARGETS, *_ACCESS_TARGETS,
+        PurgeTarget(invite),
+    )
     phase = "access isolation"
     try:
         await controls.isolate()
@@ -323,7 +334,13 @@ async def _synthetic_closeout() -> CloseoutEvidence:
     sessions = async_sessionmaker(engine)
     try:
         async with engine.begin() as connection:
-            await connection.run_sync(invite.metadata.create_all)
+            await connection.run_sync(
+                invite.metadata.create_all, tables=[
+                    invite, *(target.table for target in _ACCESS_TARGETS),
+                    *(target.table for target in _CART_TARGETS),
+                    *(target.table for target in _ORDER_TARGETS),
+                ],
+            )
         async with sessions.begin() as database:
             _, session_secret, link_secret = await _seed_synthetic_access(
                 database, "participant@example.test",
