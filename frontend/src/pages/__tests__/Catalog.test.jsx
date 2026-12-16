@@ -9,10 +9,6 @@ jest.mock('../../components/catalog/catalog.css', () => ({}));
 jest.mock('../../styles/commerce.css', () => ({}));
 
 const productsPath = '/api/v1/products';
-const shopperAccess = {
-  status: 'ready',
-  session: { role: 'shopper', csrfToken: 'pilot-csrf-token' },
-};
 const brands = ['Dell', 'HP', 'Lenovo', 'ASUS', 'Apple'];
 const categories = ['Mice', 'Keyboards', 'Laptop bags', 'Headphones', 'Cooling pads', 'USB hubs'];
 const laptop = {
@@ -70,7 +66,7 @@ afterEach(async () => {
   delete globalThis.window;
 });
 
-async function open(path, routes = <AppRoutes access={shopperAccess} />) {
+async function open(path, routes = <AppRoutes />) {
   await act(async () => {
     root.render(
       <StrictMode>

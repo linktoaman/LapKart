@@ -6,10 +6,10 @@ const ordersPath = '/api/v1/admin/orders';
 const productPath = (id) => `${productsPath}/${encodeURIComponent(id)}`;
 const orderPath = (id) => `${ordersPath}/${encodeURIComponent(id)}`;
 
-function write(path, method, csrfToken, payload, signal) {
+function write(path, method, payload, signal) {
   return request(path, {
     method,
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
     signal,
   });
@@ -38,35 +38,35 @@ export function getOrder(id, { signal } = {}) {
   return request(orderPath(id), { signal });
 }
 
-export function saveProduct(id, values, csrfToken, signal) {
+export function saveProduct(id, values, signal) {
   return id
-    ? write(productPath(id), 'PATCH', csrfToken, values, signal)
-    : write(productsPath, 'POST', csrfToken, values, signal);
+    ? write(productPath(id), 'PATCH', values, signal)
+    : write(productsPath, 'POST', values, signal);
 }
 
-export function unpublishProduct({ id, version }, csrfToken, signal) {
-  return write(productPath(id), 'DELETE', csrfToken, { expected_version: version }, signal);
+export function unpublishProduct({ id, version }, signal) {
+  return write(productPath(id), 'DELETE', { expected_version: version }, signal);
 }
 
 export function productImagePath(id, imageId) {
   return `${productPath(id)}/images/${encodeURIComponent(imageId)}`;
 }
 
-export function uploadImage(product, file, alt, csrfToken, signal) {
+export function uploadImage(product, file, alt, signal) {
   const query = new URLSearchParams({ expected_version: product.version, alt });
   if (product.images.length) {
     query.set('replace_image_id', product.images[0].id);
   }
   return request(`${productPath(product.id)}/images?${query}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': csrfToken },
+    headers: { 'Content-Type': 'application/octet-stream' },
     body: file,
     signal,
   });
 }
 
-export function updateOrder(order, values, csrfToken, signal) {
-  return write(`${orderPath(order.id)}/status`, 'PATCH', csrfToken, {
+export function updateOrder(order, values, signal) {
+  return write(`${orderPath(order.id)}/status`, 'PATCH', {
     expected_status: order.status,
     expected_status_version: order.status_version,
     ...values,
