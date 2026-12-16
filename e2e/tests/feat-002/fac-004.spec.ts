@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { activeCriterion, expectLaptopResults, laptopSearch, results, searchLaptops, signInShopper, storefrontFixture } from '../../support/storefront';
+import { activeCriterion, expectLaptopResults, laptopSearch, results, searchLaptops, openStorefront, storefrontFixture } from '../../support/storefront';
 
 test('Clearing either conflicting criterion restores results in the laptop catalog', {
   tag: ['@FEAT-002', '@FAC-004'],
@@ -11,7 +11,7 @@ test('Clearing either conflicting criterion restores results in the laptop catal
 
   await test.step('Given a signed-in shopper is browsing a laptop catalog that contains Dell and ASUS laptops', async () => {
     fixture = await storefrontFixture('FAC-004');
-    await signInShopper(page);
+    await openStorefront(page);
     await page.getByRole('link', { name: 'Browse laptops', exact: true }).click();
   });
   await test.step('When the shopper searches for Dell and selects ASUS as the brand', async () => {

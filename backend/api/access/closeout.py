@@ -25,6 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
+from api.access.guards import Identity
 from api.access.models import (
     federation_flow,
     invite,
@@ -33,7 +34,6 @@ from api.access.models import (
     shopper_link,
 )
 from api.access.service import (
-    Identity,
     create_session,
     find_session,
     issue_link,

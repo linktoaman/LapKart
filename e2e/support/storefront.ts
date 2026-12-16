@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { receiveShopperLink, requestShopperLink, shopperFixture } from './pilot-access';
 
 type Product = {
   id: string;
@@ -43,13 +42,10 @@ export async function storefrontFixture(facId: string) {
   };
 }
 
-export async function signInShopper(page: Page) {
-  const { invite } = await shopperFixture('FAC-001');
-  await page.goto('/sign-in');
-  const previous = await requestShopperLink(page, invite.email);
-  await page.goto(await receiveShopperLink(page, invite.email, previous));
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+export async function openStorefront(page: Page) {
+  await page.goto('/');
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: 'Welcome to LapKart', level: 1 })).toBeVisible();
 }
 
 export function openHome(page: Page) {

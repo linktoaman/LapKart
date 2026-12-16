@@ -1,4 +1,4 @@
-"""Declare the invite, one-time proof, and session storage contracts."""
+"""Declare historical tables for migrations, offline closeout and fixtures."""
 
 from sqlalchemy import (
     BigInteger,

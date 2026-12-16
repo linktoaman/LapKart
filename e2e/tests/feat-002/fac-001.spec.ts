@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { detailsLink, expectProductDetail, openHome, results, signInShopper, storefrontFixture } from '../../support/storefront';
+import { detailsLink, expectProductDetail, openHome, results, openStorefront, storefrontFixture } from '../../support/storefront';
 
 test('Home merchandising leads to the advertised products and selections', {
   tag: ['@FEAT-002', '@FAC-001'],
@@ -12,7 +12,7 @@ test('Home merchandising leads to the advertised products and selections', {
 
   await test.step('Given a signed-in shopper has featured products, popular brands, categories, and a curated offer to browse', async () => {
     fixture = await storefrontFixture('FAC-001');
-    await signInShopper(page);
+    await openStorefront(page);
   });
   await test.step('When the shopper opens Home', async () => {
     await openHome(page);

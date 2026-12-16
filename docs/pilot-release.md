@@ -13,7 +13,7 @@ defines evidence to collect; it is not an approval or a record of passing checks
   proxies `/api/` to `http://127.0.0.1:8000` unless `LAPKART_API_ORIGIN` is set.
   Check `/` and `GET /api/health` through Vite. The health contract is
   `200`, `application/json`, and exactly `{"status":"ok"}`. This is process
-  liveness only, not a database, storage or provider readiness check.
+  liveness only, not a database or storage readiness check.
 - Managed staging and pilot serve the UI and API over one HTTPS origin per
   environment and use isolated PostgreSQL and private object storage. Follow
   the [infrastructure handoff](../infra/README.md). Local SQLite, synthetic
@@ -29,7 +29,8 @@ gate open when any required decision or evidence is missing.
 | --- | --- |
 | ARC-OQ-001 | Solution Architect and Engineering Lead record named owners and reviewers, document versions, review dates and repository paths. |
 | ARC-OQ-002 | Retailer Cloud Operations approves platform, region, sizing, PostgreSQL version, storage limits, IaC tooling, secret and key configuration, and rollback window and artifact retention. |
-| ARC-OQ-003 / 005 | Retail IT and Security approve sign-in providers, invite ownership, session and revocation rules; Retail Merchandising approves catalog, stock and compatibility rule inputs and ownership. |
+| OQ-005 / 006 | Product and QA approve browser, device, accessibility and performance coverage; Retail Privacy names the evaluation closeout approver and confirms the privacy and purge policy. |
+| ARC-OQ-005 | Retail Merchandising approves catalog, stock and compatibility rule inputs and ownership. |
 | ARC-OQ-004 | Pilot Lead, QA Lead and Cloud Operations agree on staging workload, data volume, latency percentile and ceiling, concurrency, errors, restore time, alert thresholds and browser/device/accessibility matrix before staging validation. |
 | ARC-OQ-006 / 008 | Privacy, Cloud Operations and the Pilot Lead approve backup/recovery policy, retention and purge scope, evaluator, cohort, scenarios, fictional fixtures and evaluation store. |
 | ARC-OQ-009 | Engineering and Security approve build, lint, type, coverage, scan and SBOM commands and formats, severity source, and diff coverage calculation before assessing the candidate. |
@@ -40,7 +41,7 @@ Use one evidence record per immutable candidate. Record the commit and artifact
 identifiers, staging environment and config revision, fixture version, execution
 date, owner, approved commands or procedure, expected and observed outcomes,
 and links to restricted, redacted reports. Record failures and rerun affected
-checks after remediation; do not issue invitations while a required gate is open.
+checks after remediation; do not share the pilot URL while a required gate is open.
 
 - [ ] **Build, coverage and supply chain:** Capture both app builds and all
   repository-supported lint and type checks. Attach unit and contract results,
@@ -49,15 +50,17 @@ checks after remediation; do not issue invitations while a required gate is open
   SBOM and dependency and application scan reports with findings dispositions;
   unresolved Critical or High findings block release.
 - [ ] **Integration, security and end-to-end:** Attach staging results for access
-  isolation (signed-out, uninvited, cross-shopper and wrong-role denial), single-use
-  links, session revocation, request-forgery protection, approved identity and
-  email adapters, and authenticated private media. Exercise real PostgreSQL:
-  parallel last-unit checkout, replay after commit, decline and retry,
-  all-or-nothing stock changes, catalog removal with order history intact, admin
-  corrections and audit consistency, and participant-data cleanup. Passing
-  access isolation, checkout concurrency/retry and cleanup are mandatory
-  independently of coverage. Attach browser, device and keyboard results for
-  the agreed matrix, including focus, recoverable errors and comparison labels.
+  retirement: anonymous entry at the storefront and retailer tools, no
+  sign-in UI or retired API routes, and no access-provider configuration.
+  Verify private boundaries: public retailer projections exclude private
+  checkout details, tracking credentials and audit records; invalid tracking
+  links cannot open orders; storage objects are not public. Exercise real
+  PostgreSQL: parallel last-unit checkout, replay after commit, decline and
+  retry, all-or-nothing stock changes, catalog removal with order history
+  intact, admin corrections and audit consistency, and participant-data
+  cleanup. The no-sign-in and private-boundary checks, checkout concurrency
+  and retry checks, and cleanup are mandatory independently of coverage.
+  Attach browser, device and keyboard results for the agreed matrix, including focus, recoverable errors and comparison labels.
 - [ ] **Storefront browsing:** On the agreed phone and desktop layouts, follow
   Home links to featured products, offers, all five populated laptop brands,
   and all six accessory categories. Combine search and filters, clear a
@@ -68,7 +71,7 @@ checks after remediation; do not issue invitations while a required gate is open
   focus and that a successful zero-result read does not offer Retry.
 - [ ] **Staging load (ARD-OPS-001):** Run the approved workload with
   representative synthetic data: catalog, comparison and checkout alongside
-  authenticated images and admin activity. Record workload mix, duration,
+  application-served images and retailer activity. Record workload mix, duration,
   achieved concurrency, latency distributions and errors against signed
   thresholds; capture application, database and private-media saturation.
 - [ ] **Recovery (ARD-OPS-002):** Restore a representative synthetic database
@@ -83,37 +86,44 @@ checks after remediation; do not issue invitations while a required gate is open
   safe correlation identifiers, timings and failure categories. Track aggregate
   rates and latency, separating simulated declines and stock conflicts from
   service failures. Verify that alerts for unexpected server errors, latency,
-  database saturation, sign-in provider failures and backup or purge failures
-  reach the approved Operations responder. Check redaction across app, edge,
-  error and provider telemetry: exclude emails, credentials, raw queries or
+  database saturation, and backup or purge failures reach the approved
+  Operations responder. Check redaction across app, edge, error and storage
+  telemetry: exclude emails, credentials, raw queries or
   dynamic identifiers, request/order payloads, fictional delivery data and
   correction text. No participant-level metric dimensions; keep admin audit
   records in restricted PostgreSQL, not in telemetry.
 
-## Before sending invitations
+## Before sharing the pilot URL
 
-1. Verify all PRD Must flows and controls in staging: invited sign-in;
-   responsive home; laptop and accessory catalogs, search/filters and product
-   details; comparison of up to three laptops; compatible recommendations;
-   cart; simulated checkout (including decline/retry and stock handling);
-   confirmation and tracking; and admin catalog, price, stock, order and status
-   correction workflows. Include access, privacy and closeout controls.
-2. Load and verify retailer-approved catalog, prices, private media, pilot
-   stock, compatibility rules and invite roster in the managed pilot using the
-   approved provisioning process. Record revisions and approval, not invite
-   addresses or fixture contents. Do not send invitations as part of loading
-   the roster. Do not copy pilot data into staging or local development.
-3. Agree the evaluator, cohort size and mix, retailer-reviewed selection
-   scenarios, success rubric, and fictional checkout fields and fixtures.
-   Brief participants on fictional checkout and simulated payment and delivery;
-   do not collect payment credentials or perform fulfillment. Send invitations
-   only after the candidate and readiness gates are signed off.
+1. Pass staging readiness and every PRD Must check on the exact candidate:
+   anonymous storefront and retailer entry; responsive home; laptop and
+   accessory catalogs, search/filters and details; comparison and compatible
+   recommendations; cart; simulated checkout, including decline/retry and
+   stock handling; confirmation and private tracking; and retailer catalog,
+   price, stock, order and status correction workflows. Include retired-route,
+   private-boundary, and closeout checks.
+2. Load only approved catalog, prices, pilot stock, private media and reviewed
+   compatibility rules. Do not import legacy identities, orders, carts or
+   other commerce records into the public pilot. Do not copy pilot participant
+   data into staging or local development. Record approved input revisions.
+3. Agree the evaluator, cohort, scenarios, rubric and fictional fields. Recruit
+   participants outside LapKart; recruitment neither grants nor gates access.
+   Brief participants on fictional checkout and simulated payment and delivery.
+   Do not collect payment credentials or perform fulfillment. Share the same
+   public URL only after staging readiness and all Must gates are signed off.
+
+## Rollback
+
+Only redeploy a retained artifact that passes no-sign-in and private-boundary
+checks against the current schema. If no artifact qualifies, keep the pilot
+offline rather than restoring sign-in or exposing private records. Keep
+application rollback separate from database restore and purge verification.
 
 ## KPI-001 and FEAT-001 closeout
 
 The evaluator records outcomes outside LapKart in the approved retailer-controlled
-evaluation store. Record the cohort/scenario versions, starter count (not invites
-sent), abandonments, and unassisted completions. Count a completion only if the
+evaluation store. Record the cohort/scenario versions, starter count (not people recruited), abandonments, and unassisted completions.
+Count a completion only if the
 participant selects a laptop that meets the scenario and an accessory that
 satisfies reviewed compatibility rules, with no facilitator prompt. Count
 abandonments, assisted attempts and unsuccessful selections in the denominator
@@ -129,5 +139,5 @@ to the Pilot Lead and identifies participant-linked records and exports in the
 restricted purge inventory for the authorized closeout owner. Confirm removal
 of participant-level evaluation data along with other in-scope records; record
 verified deletion and any restricted backups awaiting approved expiry. Retain
-only approved de-identified results with no link to access identities or orders.
+only approved de-identified results with no link to individual participants or orders.
 Do not add participant analytics to the application.

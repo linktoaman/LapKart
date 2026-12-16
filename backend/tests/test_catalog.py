@@ -10,14 +10,14 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
+from identity_fixture import fixture_client
 from pydantic import SecretStr
 from sqlalchemy import insert, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from api.access.guards import SESSION_COOKIE
-from api.access.service import Identity, create_session, provision_invite
+from api.access.guards import Identity
 from api.catalog.models import (
     image,
     offer,
@@ -84,11 +84,6 @@ async def storefront(storefront_app: FastAPI) -> AsyncIterator[Storefront]:
         async with session_factory.begin() as database:
             connection = await database.connection()
             await connection.run_sync(Base.metadata.create_all)
-            shopper_id = await provision_invite(database, "pilot@example.com")
-            secret = await create_session(
-                database, Identity("shopper", shopper_id=shopper_id),
-                None, 300,
-            )
             decoys = [
                 {"type": "accessory"}, {"brand": "Other"},
                 {"model": "Other"}, {"category": "Other"},
@@ -132,10 +127,7 @@ async def storefront(storefront_app: FastAPI) -> AsyncIterator[Storefront]:
                 {"offer_id": "curated", "product_id": "match-a"},
                 {"offer_id": "curated", "product_id": "unlisted"},
             ])
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="https://testserver",
-            cookies={SESSION_COOKIE: secret},
-        ) as client:
+        async with fixture_client(app, Identity("shopper")) as client:
             yield client, session_factory
 
 
@@ -201,7 +193,7 @@ async def test_catalog_intersects_filters(storefront: Storefront) -> None:
 
 @pytest.mark.asyncio
 async def test_unlisted_records_stay_out_of_home_detail_and_media(
-    storefront: Storefront,
+    storefront: Storefront, storefront_app: FastAPI,
 ) -> None:
     """69e3309f9046496ba23ce33f84535b99 TASK-001 AC-001.
 
@@ -250,8 +242,8 @@ async def test_unlisted_records_stay_out_of_home_detail_and_media(
     check.assertEqual((await client.get(url)).status_code, 404)
     removed_detail = await client.get(f"{_CATALOG}/match-a")
     check.assertEqual(removed_detail.status_code, 404)
-    client.cookies.clear()
-    check.assertEqual((await client.get(url)).status_code, 401)
+    async with fixture_client(storefront_app) as anonymous:
+        check.assertEqual((await anonymous.get(url)).status_code, 401)
 
 
 @pytest.mark.asyncio
