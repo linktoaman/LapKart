@@ -1,10 +1,16 @@
 """Exercise public state changes against actual database transactions."""
 
 from collections.abc import AsyncIterator
+from io import BytesIO
+from pathlib import Path
 from unittest import TestCase
+from urllib.parse import urlsplit
 
 import pytest
 import pytest_asyncio
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from PIL import Image
 from pydantic import SecretStr
 from sqlalchemy import insert, select, text, update
 from sqlalchemy.exc import IntegrityError
@@ -20,10 +26,13 @@ from api.admin.catalog import (
 )
 from api.admin.orders import StatusPatch, change_status, get_order
 from api.cart.credential import create_cart
-from api.catalog.models import product
+from api.catalog.models import image, product
+from api.catalog.service import lock_products
 from api.config import Settings
 from api.db import Base, build_engine
 from api.errors import ApiError
+from api.main import create_app
+from api.media.service import LocalMediaStorage, UploadPolicy
 from api.orders.models import anonymous_order, anonymous_order_line
 
 _ORDER = "synthetic-order"
@@ -193,3 +202,262 @@ async def test_audit_supports_offline_attribution(sessions) -> None:
         audit = (await database.execute(select(admin_audit))).mappings().one()
     _CHECK.assertEqual(audit["operation_kind"], "offline")
     _CHECK.assertEqual(audit["actor"], "operations-reference")
+
+
+@pytest_asyncio.fixture
+async def recovery_app(tmp_path: Path) -> AsyncIterator[FastAPI]:
+    """Use an isolated local database and retained synthetic image bytes."""
+    app = create_app(Settings(
+        database_mode="local",
+        database_url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / 'pilot.db'}"),
+    ), media_storage=LocalMediaStorage(tmp_path / "media"))
+    app.state.media_upload_policy = UploadPolicy(
+        formats={"PNG"}, max_bytes=4096, max_pixels=100,
+    )
+    async with app.router.lifespan_context(app):
+        async with app.state.session_factory.begin() as database:
+            connection = await database.connection()
+            await connection.run_sync(Base.metadata.create_all)
+        yield app
+
+
+async def _upload_recovery_image(client, path, version, color, **options):
+    output = BytesIO()
+    with Image.new("RGB", (2, 2), color=color) as raster:
+        raster.save(output, format="PNG")
+    response = await client.post(
+        f"{path}/images", content=output.getvalue(),
+        params={"expected_version": version, "alt": color, **options},
+        headers={"Content-Type": "image/png"},
+    )
+    _CHECK.assertEqual(response.status_code, 201)
+    return response.json()
+
+
+async def _place_recovery_order(shopper):
+    (await shopper.post("/api/v1/cart/bootstrap")).raise_for_status()
+    (await shopper.put(
+        f"/api/v1/cart/items/{_PRODUCT}", json={"quantity": 2},
+    )).raise_for_status()
+    quote = (await shopper.post("/api/v1/checkout/quote")).raise_for_status()
+    placed = await shopper.post("/api/v1/checkout/orders", json={
+        "quote_reference": quote.json()["quote_reference"],
+        "fictional_details": {
+            "customer_name": "Example Shopper", "street": "1 Sample St",
+            "city": "Sampletown", "postal_code": "00000",
+        },
+        "simulated_outcome": "success",
+    }, headers={"Idempotency-Key": "rehearsal-checkout"})
+    _CHECK.assertEqual(placed.status_code, 201)
+    return placed.json()
+
+
+async def _rehearse_offline_correction(
+    database, order_id, original_image, expected_version,
+):
+    """Apply the fixture's restricted corrections, not a public API call."""
+    await lock_products(database, [_PRODUCT])
+    listing_filter = product.c.id == _PRODUCT
+    current = (await database.execute(select(product).where(
+        listing_filter,
+    ))).mappings().one()
+    _CHECK.assertEqual(current["version"], expected_version)
+    edits = (await database.execute(select(admin_audit).where(
+        admin_audit.c.resource_id == _PRODUCT,
+    ))).mappings().all()
+    by_version = {event["after_data"]["version"]: event for event in edits}
+    disruption = by_version[expected_version - 3]
+    replacement = by_version[expected_version - 2]
+    restock = by_version[expected_version]
+    _CHECK.assertEqual(disruption["operation_kind"], "anonymous")
+    _CHECK.assertEqual(
+        current["price_minor"], disruption["after_data"]["price_minor"],
+    )
+    _CHECK.assertEqual(
+        replacement["before_data"]["image_ids"], [original_image["id"]],
+    )
+    current_image = (await database.scalars(select(image.c.id).where(
+        image.c.product_id == _PRODUCT,
+    ))).one()
+    for later_event in (replacement, restock):
+        _CHECK.assertEqual(
+            later_event["after_data"]["image_ids"], [current_image],
+        )
+        _CHECK.assertEqual(
+            later_event["after_data"]["price_minor"], current["price_minor"],
+        )
+    purchased = (await database.scalars(select(
+        anonymous_order_line.c.quantity,
+    ).where(anonymous_order_line.c.product_id == _PRODUCT))).one()
+    adjustment = (
+        restock["after_data"]["stock"] - restock["before_data"]["stock"]
+    )
+    _CHECK.assertEqual(adjustment, 3)
+    before = disruption["before_data"]
+    reconciled = before["stock"] - purchased + adjustment
+    delta = before["stock"] - disruption["after_data"]["stock"]
+    _CHECK.assertEqual(current["stock"] + delta, reconciled)
+    corrected_version = await database.scalar(update(product).where(
+        listing_filter, product.c.version == expected_version,
+    ).values(
+        price_minor=before["price_minor"], stock=product.c.stock + delta,
+        version=product.c.version + 1,
+    ).returning(product.c.version))
+    _CHECK.assertEqual(corrected_version, expected_version + 1)
+    await database.execute(update(image).where(
+        image.c.product_id == _PRODUCT, image.c.id == current_image,
+    ).values(dict(original_image)))
+    await append_event(
+        database, actor="synthetic-operations", resource_type="product",
+        resource_id=_PRODUCT, action="correction",
+        before={
+            "stock": current["stock"], "price_minor": current["price_minor"],
+            "image_ids": [current_image], "version": expected_version,
+        },
+        after={
+            "stock": reconciled, "price_minor": before["price_minor"],
+            "image_ids": [original_image["id"]],
+            "version": corrected_version,
+        },
+        reason="Reconciled the rehearsal listing",
+    )
+
+    order_filter = anonymous_order.c.id == order_id
+    await database.execute(select(anonymous_order.c.id).where(
+        order_filter,
+    ).with_for_update())
+    order, revision = await get_order(database, order_id)
+    _CHECK.assertEqual((order.status, revision), ("Packed", 2))
+    event = (await database.execute(select(admin_audit).where(
+        admin_audit.c.resource_type == "order",
+        admin_audit.c.resource_id == order_id,
+    ))).mappings().one()
+    _CHECK.assertEqual(event["operation_kind"], "anonymous")
+    _CHECK.assertEqual(event["after_data"], {"status": order.status})
+    await database.execute(update(anonymous_order).where(order_filter).values(
+        status=event["before_data"]["status"],
+    ))
+    await append_event(
+        database, actor="synthetic-operations", resource_type="order",
+        resource_id=order_id, action="correction",
+        before=event["after_data"], after=event["before_data"],
+        reason="Reversed a premature update",
+    )
+
+
+@pytest.mark.asyncio
+async def test_selective_recovery_preserves_committed_checkout(
+    recovery_app: FastAPI,
+) -> None:
+    """49286185e128497bb5a3686c1a638338 TASK-003 AC-003.
+
+    Reconcile stock and audit recovery without losing the receipt or link.
+    """
+    app = recovery_app
+    origin = "https://testserver"
+    catalog = "/api/v1/admin/products"
+    listing_path = f"{catalog}/{_PRODUCT}"
+    transport = ASGITransport(app=app)
+    async with (
+        AsyncClient(transport=transport, base_url=origin,
+                    headers={"Origin": origin}) as retailer,
+        AsyncClient(transport=transport, base_url=origin,
+                    headers={"Origin": origin}) as shopper,
+    ):
+        created = (await retailer.post(catalog, json={
+            "id": _PRODUCT, "type": "accessory", "name": "Reviewed mouse",
+            "currency": "USD", "price_minor": 2500, "stock": 10,
+            "published": True,
+        })).raise_for_status().json()
+        baseline = await _upload_recovery_image(
+            retailer, listing_path, created["version"], "blue",
+        )
+        async with app.state.session_factory() as database:
+            original_image = (
+                await database.execute(select(image))
+            ).mappings().one()
+        image_url = (
+            f"/api/v1/products/{_PRODUCT}/images/{original_image['id']}"
+        )
+        original_bytes = (
+            await shopper.get(image_url)
+        ).raise_for_status().content
+        disrupted = (await retailer.patch(listing_path, json={
+            "expected_version": baseline["version"],
+            "price_minor": 3000, "stock": 20,
+        })).raise_for_status().json()
+        replaced = await _upload_recovery_image(
+            retailer, listing_path, disrupted["version"], "red",
+            replace_image_id=original_image["id"],
+        )
+        _CHECK.assertEqual((await shopper.get(image_url)).status_code, 404)
+
+        confirmation = await _place_recovery_order(shopper)
+        order_id = confirmation["order_id"]
+        link = urlsplit(confirmation["tracking_link"])
+        tracking = f"/api/v1{link.path}/tracking"
+        _CHECK.assertTrue(link.fragment.startswith("credential="))
+        private = {"X-Tracking-Credential": link.fragment.split("=", 1)[1]}
+        original = (await shopper.get(
+            tracking, headers=private,
+        )).raise_for_status().json()
+        _CHECK.assertEqual(original["status"], "Placed")
+        _CHECK.assertEqual(original["lines"][0]["quantity"], 2)
+        _CHECK.assertEqual(original["lines"][0]["unit_price_minor"], 3000)
+        advanced = await retailer.patch(
+            f"/api/v1/admin/orders/{order_id}/status",
+            json={
+                "mode": "advance", "expected_status": "Placed",
+                "expected_status_version": 1, "target_status": "Packed",
+            },
+        )
+        _CHECK.assertEqual(
+            advanced.raise_for_status().json()["status"], "Packed",
+        )
+        stale = await retailer.patch(listing_path, json={
+            "expected_version": replaced["version"], "stock": 10,
+        })
+        _CHECK.assertEqual(stale.status_code, 409)
+        adjusted = (await retailer.patch(listing_path, json={
+            "expected_version": replaced["version"] + 1,
+            "stock": 21, "name": "Reviewed updated mouse",
+        })).raise_for_status().json()
+        async with app.state.session_factory.begin() as database:
+            await _rehearse_offline_correction(
+                database, order_id, original_image, adjusted["version"],
+            )
+
+        listing = (await shopper.get(
+            f"/api/v1/products/{_PRODUCT}",
+        )).raise_for_status().json()
+        _CHECK.assertEqual(listing["stock"], 11)
+        _CHECK.assertEqual(listing["price_minor"], 2500)
+        _CHECK.assertEqual(listing["name"], "Reviewed updated mouse")
+        _CHECK.assertEqual(listing["images"], [
+            {**baseline["images"][0], "url": image_url},
+        ])
+        restored = (await shopper.get(image_url)).raise_for_status()
+        _CHECK.assertEqual(restored.content, original_bytes)
+        tracked = await shopper.get(tracking, headers=private)
+        _CHECK.assertEqual(tracked.raise_for_status().json(), original)
+        _CHECK.assertEqual((await shopper.get(tracking)).status_code, 404)
+
+    async with app.state.session_factory() as database:
+        committed = (
+            await database.scalars(select(anonymous_order.c.id))
+        ).one()
+        _CHECK.assertEqual(committed, order_id)
+        events = (await database.execute(select(admin_audit).where(
+            admin_audit.c.action == "correction",
+        ))).mappings().all()
+        _CHECK.assertEqual(len(events), 2)
+        _CHECK.assertEqual(
+            {event["operation_kind"] for event in events}, {"offline"},
+        )
+        _CHECK.assertEqual(
+            {event["resource_id"]: event["reason"] for event in events},
+            {
+                _PRODUCT: "Reconciled the rehearsal listing",
+                order_id: "Reversed a premature update",
+            },
+        )
