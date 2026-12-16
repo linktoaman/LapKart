@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from admin_operations_seed import UPLOAD_POLICY, approved_rules
 from api.compatibility.rules import get_approved_rules
 from api.main import create_app
+from pilot_access_seed import seed_pilot_access
 from storefront_seed import seed_storefront
 
 environ.setdefault("MEDIA_UPLOAD_POLICY", json.dumps(UPLOAD_POLICY))
@@ -20,10 +21,11 @@ app_lifespan = app.router.lifespan_context
 
 @asynccontextmanager
 async def seeded_lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Seed only the catalog and media in the migrated fixture database."""
+    """Seed the migrated fixture database without granting browser identities."""
     async with app_lifespan(application):
         async with application.state.session_factory.begin() as database:
             await seed_storefront(database)
+            await seed_pilot_access(database)
         yield
 
 
