@@ -88,22 +88,26 @@ async function open(path) {
   });
 }
 
-function expectNoWishlistRequests() {
-  const wishlistCalls = fetchRequest.mock.calls.filter(([path]) => /^\/api\/v1\/wishlist\b/.test(path));
-  expect(wishlistCalls).toEqual([]);
+function expectAnonymousBaseline() {
+  const cartLink = document.querySelector('nav[aria-label="Primary navigation"] a[href="/cart"]');
+  expect(cartLink?.textContent).toBe('Cart (0)');
+  const optionalCalls = fetchRequest.mock.calls.filter(
+    ([path]) => /^\/api\/v1\/(?:wishlist|access)\b/.test(path),
+  );
+  expect(optionalCalls).toEqual([]);
+  expect(window.localStorage.length).toBe(0);
+  expect(window.sessionStorage.length).toBe(0);
 }
 
-/** FEAT-007 TASK-003: The disabled route falls through to the shopper's not-found page. */
-test('does not mount a wishlist page for a signed-in shopper', async () => {
+/** FEAT-007 TASK-001 AC-001: Anonymous visits fall through without enabling wishlist. */
+test('does not mount a wishlist page for an anonymous shopper', async () => {
   await open('/wishlist');
 
   expect(document.querySelector('main h1')?.textContent).toBe('This page is not available');
-  expect(document.querySelector('nav[aria-label="Primary navigation"] a[href="/cart"]'))
-    .not.toBeNull();
-  expectNoWishlistRequests();
+  expectAnonymousBaseline();
 });
 
-/** FEAT-007 TASK-003: The disabled feature contributes no storefront navigation or actions. */
+/** FEAT-007 TASK-001 AC-001: Storefront surfaces expose no wishlist controls or storage. */
 test.each([
   ['/', laptop.name],
   ['/catalog', laptop.name],
@@ -112,9 +116,7 @@ test.each([
 ])('renders products on %s without wishlist links or save controls', async (path, productName) => {
   await open(path);
 
-  const navigation = document.querySelector('nav[aria-label="Primary navigation"]');
   const main = document.querySelector('main');
-  expect(navigation.querySelector('a[href="/cart"]')).not.toBeNull();
   expect(main.textContent).toContain(productName);
 
   const controls = document.querySelectorAll('a, button, [role="button"], [role="link"]');
@@ -124,5 +126,5 @@ test.each([
       || /wish\s*list|^save\b/i.test(label);
   });
   expect(wishlistControls).toEqual([]);
-  expectNoWishlistRequests();
+  expectAnonymousBaseline();
 });

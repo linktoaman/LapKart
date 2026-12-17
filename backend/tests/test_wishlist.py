@@ -15,7 +15,7 @@ ITEM_PATH = f"{WISHLIST_PATH}/items/pilot-laptop"
 
 @pytest.mark.asyncio
 async def test_wishlist_api_is_not_exposed() -> None:
-    """FEAT-007 TASK-003: Reject all four optional wishlist operations."""
+    """FEAT-007 TASK-001 AC-001: Wishlist operations are not routed."""
     check = TestCase()
     app = create_app(Settings(api_docs_enabled=True))
     async with AsyncClient(
@@ -38,11 +38,12 @@ async def test_wishlist_api_is_not_exposed() -> None:
             with check.subTest(method=method, path=path):
                 response = await client.request(method, path)
                 check.assertEqual(response.status_code, 404, response.text)
+                check.assertNotIn("set-cookie", response.headers)
 
 
 def test_wishlist_persistence_is_not_registered() -> None:
-    """FEAT-007 TASK-003: Keep wishlist models out of the baseline schema."""
+    """FEAT-007 TASK-001 AC-001: No wishlist models are registered."""
     check = TestCase()
     tables = Base.metadata.tables
-    check.assertIn("cart", tables)
+    check.assertIn("anonymous_cart", tables)
     check.assertEqual([name for name in tables if "wishlist" in name], [])
