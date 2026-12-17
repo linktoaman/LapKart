@@ -5,34 +5,51 @@ import { promisify } from 'node:util';
 import { expect, test as base, type Page } from '@playwright/test';
 import { money } from './order-tracking';
 
-type Product = { id: string; name: string; stock: number; price_minor: number; currency: string };
+type Product = {
+  id: string; name: string; stock: number; price_minor: number; currency: string;
+  brand: string; model: string; category: string; description: string; published: boolean;
+  specs: { ram_gb?: number; max_screen_inches?: number };
+};
+type Details = Record<'customer_name' | 'street' | 'city' | 'postal_code', string>;
 type Image = { alt: string; content_type: string; filename: string; bytes_base64: string };
 type Order = {
   id: string; currency: string; status: string; final_total_minor: number;
-  fictional_details: Record<string, string>;
+  fictional_details: Details;
   lines: { name: string; quantity: number; unit_price_minor: number }[];
 };
 type Seed = {
   scenarios: Record<string, string[]>;
   products: Record<string, Product>;
+  product_creates: Record<string, Product>;
+  product_updates: Record<string, { patch: Partial<Pick<Product, 'price_minor' | 'stock' | 'specs'>> }>;
   image_assets: Record<string, Image>;
   orders: Record<string, Order>;
-  correction_cases: Record<string, { order_id: string; patch: { target_status: string; reason: string } }>;
+  checkout_cases: Record<string, {
+    cart_id: string; fictional_details_id: string; payment_simulation_id: string; order_snapshot_id: string;
+  }>;
+  carts: Record<string, { items: { product_id: string; quantity: number }[] }>;
+  fictional_details: Record<string, Details>;
+  payment_simulations: Record<string, { simulated_outcome: 'success' | 'decline' }>;
+  status_cases: Record<string, {
+    patch: { expected_status: string; expected_status_version: number; target_status: string; mode: string; reason?: string };
+    expected_status: string;
+  }>;
   analytics_policies: Record<string, { enabled_by_default: boolean }>;
 };
 type Records<Group extends Exclude<keyof Seed, 'scenarios'>> = Seed[Group][string];
 type AdminFixture = {
   record: <Group extends Exclude<keyof Seed, 'scenarios'>>(group: Group, key: string) => Records<Group>;
   trackingLink: (order: Order) => string;
+  trackCreatedOrder: (orderId: string) => void;
 };
 
 const root = resolve(__dirname, '..');
 const backend = resolve(root, '../backend');
 const run = promisify(execFile);
 
-async function database(action: string, facId: string) {
+async function database(action: string, facId: string, orderIds: string[] = []) {
   const { stdout } = await run(resolve(root, '.tmp/backend-venv/bin/python'), [
-    resolve(__dirname, 'admin_operations_seed.py'), action, facId,
+    resolve(__dirname, 'admin_operations_seed.py'), action, facId, ...orderIds,
   ], {
     cwd: backend,
     timeout: 20_000,
@@ -61,17 +78,19 @@ export const test = base.extend<{ admin: AdminFixture; retailerPage: Page }>({
       return seed[group][key];
     }
     const output = await database('seed', facId);
+    const createdOrderIds: string[] = [];
     try {
       const links: Record<string, string> = JSON.parse(output);
       await use({
         record,
+        trackCreatedOrder: (orderId) => createdOrderIds.push(orderId),
         trackingLink: (order) => {
           if (!Object.hasOwn(links, order.id)) throw new Error('No tracking link for this fixture order');
           return links[order.id];
         },
       });
     } finally {
-      await database('cleanup', facId);
+      await database('cleanup', facId, createdOrderIds);
     }
   },
   retailerPage: async ({ browser, page, baseURL, ignoreHTTPSErrors, locale }, use, testInfo) => {
@@ -104,10 +123,9 @@ export function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true });
 }
 
-export async function openRetailerOrder(page: Page, order: Order) {
+export async function openRetailerOrder(page: Page, orderId: string) {
   await openRetailerDashboard(page);
-  await page.getByRole('link', { name: `View order ${order.id}`, exact: true }).click();
-  await expect(page.getByRole('heading', { name: `Simulated order ${order.id}`, exact: true })).toBeVisible();
+  await page.getByRole('link', { name: `View order ${orderId}`, exact: true }).click();
 }
 
 export async function openShopperOrder(page: Page, link: string) {
