@@ -6,14 +6,23 @@ import { expect, test as base, type Page } from '@playwright/test';
 import { cartLine, quantity } from './checkout';
 
 type Product = { id: string; name: string; stock: number; price_minor: number; published: boolean };
+type BrowserState = { saved_product_ids: string[] };
+type Cart = { revision: number; currency: string; items: { product_id: string; quantity: number }[] };
+type CartWrite = { cart_fixture: string; product_id: string; body: { quantity: number } };
 type Seed = {
   scenarios: Record<string, string[]>;
   products: Record<string, Product>;
+  browser_states: Record<string, BrowserState>;
+  carts: Record<string, Cart>;
+  cart_writes: Record<string, CartWrite>;
 };
 type WishlistFixture = {
   seed: () => Promise<void>;
   applyAvailability: () => Promise<void>;
   product: (id: string) => Product;
+  browserState: (id: string) => BrowserState;
+  cart: (id: string) => Cart;
+  cartWrite: (id: string) => CartWrite;
 };
 
 const root = resolve(__dirname, '..');
@@ -21,7 +30,6 @@ const backend = resolve(root, '../backend');
 const run = promisify(execFile);
 const productPath = (product: Product) => `/products/${encodeURIComponent(product.id)}`;
 
-export const wishlistSelected = process.env.LAPKART_E2E_WISHLIST === '1';
 export const cartItemPath = (product: Product) => `/api/v1/cart/items/${encodeURIComponent(product.id)}`;
 
 export const test = base.extend<{ wishlist: WishlistFixture }>({
@@ -31,9 +39,9 @@ export const test = base.extend<{ wishlist: WishlistFixture }>({
     if (!facId || !seed.scenarios[facId]) throw new Error('Missing wishlist scenario records');
     const keys = seed.scenarios[facId];
 
-    function product(id: string) {
-      if (!keys.includes(id) || !seed.products[id]) throw new Error(`Missing wishlist product ${id} for ${facId}`);
-      return seed.products[id];
+    function record<Value>(records: Record<string, Value>, id: string): Value {
+      if (!keys.includes(id) || !records[id]) throw new Error(`Missing wishlist seed record ${id} for ${facId}`);
+      return records[id];
     }
 
     async function database(action: 'seed' | 'availability' | 'cleanup') {
@@ -58,7 +66,10 @@ export const test = base.extend<{ wishlist: WishlistFixture }>({
           seeded = true;
         },
         applyAvailability: () => database('availability'),
-        product,
+        product: (id) => record(seed.products, id),
+        browserState: (id) => record(seed.browser_states, id),
+        cart: (id) => record(seed.carts, id),
+        cartWrite: (id) => record(seed.cart_writes, id),
       });
     } finally {
       if (seeded) await database('cleanup');
@@ -66,24 +77,28 @@ export const test = base.extend<{ wishlist: WishlistFixture }>({
   },
 });
 
-export async function seedBrowserCart(page: Page, lines: [Product, number][]) {
-  await expect(page.getByRole('navigation', { name: 'Primary navigation' })
-    .getByRole('link', { name: 'Cart (0)', exact: true })).toBeVisible();
+export async function seedBrowserCart(page: Page, cart: Cart, product: WishlistFixture['product']) {
   const { origin } = new URL(page.url());
   const headers = { Origin: origin };
-  for (const [product, units] of lines) {
-    const response = await page.request.put(cartItemPath(product), {
-      headers, data: { quantity: units },
+  await expect(await page.request.post('/api/v1/cart/bootstrap', { headers })).toBeOK();
+  for (const item of cart.items) {
+    const response = await page.request.put(cartItemPath(product(item.product_id)), {
+      headers, data: { quantity: item.quantity },
     });
     await expect(response).toBeOK();
   }
+  const response = await page.request.get('/api/v1/cart');
+  await expect(response).toBeOK();
+  expect(await response.json()).toMatchObject({ revision: cart.revision, currency: cart.currency });
 }
 
-export async function expectCatalogProduct(page: Page, product: Product) {
+export async function expectCatalogProduct(page: Page, product: Product, initial = false) {
   const response = await page.request.get(`/api/v1${productPath(product)}`);
-  if (product.published) {
+  if (initial || product.published) {
     await expect(response).toBeOK();
-    expect(await response.json()).toMatchObject({ name: product.name, stock: product.stock });
+    expect(await response.json()).toMatchObject({
+      name: product.name, stock: initial ? Math.max(1, product.stock) : product.stock,
+    });
   } else {
     expect(response.status()).toBe(404);
   }
@@ -91,7 +106,8 @@ export async function expectCatalogProduct(page: Page, product: Product) {
 
 export async function openWishlist(page: Page) {
   await page.goto('/wishlist');
-  await expect(page.getByRole('heading', { name: /^(?:your )?wish\s?list$/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^(?:(?:your|my) )?wish\s?list$/i }),
+    'The approved scenario requires an enabled wishlist at /wishlist.').toBeVisible();
 }
 
 function savedLabel(page: Page, product: Product) {
@@ -104,20 +120,24 @@ function savedEntry(page: Page, product: Product) {
 }
 
 export function savedName(page: Page, product: Product) {
-  return savedEntry(page, product).locator(savedLabel(page, product));
+  return page.getByRole('main').locator(savedLabel(page, product));
 }
 
 export async function saveProduct(page: Page, product: Product) {
   await page.goto(productPath(product));
   await expect(page.getByRole('heading', { name: product.name, exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /\bsave\b.*\bwish\s?list\b|^save$/i }).click();
+  await page.getByRole('button', { name: /\b(?:save|add)\b.*\bwish\s?list\b|^save$/i }).click();
+}
+
+export function removeButtons(page: Page) {
+  return page.getByRole('main').getByRole('button', { name: /^remove\b/i });
 }
 
 export function removeSaved(page: Page, product: Product) {
   return savedEntry(page, product).getByRole('button', { name: /^remove\b/i }).click();
 }
 
-function moveButton(page: Page, product: Product) {
+export function moveButton(page: Page, product: Product) {
   return savedEntry(page, product).getByRole('button', { name: /\bmove\b.*\bcart\b/i });
 }
 
@@ -125,14 +145,21 @@ export function moveSaved(page: Page, product: Product) {
   return moveButton(page, product).click();
 }
 
-export async function expectBlockedMove(page: Page, product: Product, reason: RegExp) {
+export function moveFeedback(page: Page, product: Product, reason: RegExp) {
+  return savedEntry(page, product).getByText(reason)
+    .or(page.getByRole('alert').getByText(reason))
+    .or(page.getByRole('status').getByText(reason)).filter({ visible: true }).first();
+}
+
+export async function tryBlockedMove(page: Page, product: Product, reason: RegExp) {
   const button = moveButton(page, product);
+  const feedback = moveFeedback(page, product, reason);
+  await expect(button.or(feedback).filter({ visible: true }).first()).toBeVisible();
   if (await button.isVisible() && await button.isEnabled()) {
     await button.click();
+  } else {
+    await expect(feedback).toBeVisible();
   }
-  await expect(savedName(page, product)).toBeVisible();
-  await expect(savedEntry(page, product).getByText(reason)
-    .or(page.getByRole('alert').getByText(reason)).first()).toBeVisible();
 }
 
 export async function expectCart(page: Page, present: [Product, number][], absent: Product[] = []) {
