@@ -1,12 +1,4 @@
 {
-  "invites": {
-    "wishlist-shopper": {
-      "shopper_id": "wishlist-shopper",
-      "email": "wishlist.shopper@example.test",
-      "email_key": "wishlist.shopper@example.test",
-      "revoked_at": null
-    }
-  },
   "products": {
     "alderfield-notebook": {
       "id": "alderfield-notebook",
@@ -73,24 +65,24 @@
       "published": false
     }
   },
-  "wishlists": {
-    "empty-wishlist": {
-      "shopper_id": "wishlist-shopper",
-      "items": []
+  "browser_states": {
+    "original-browser": {
+      "saved_product_ids": []
     },
-    "populated-wishlist": {
-      "shopper_id": "wishlist-shopper",
-      "items": [
-        {"product_id": "alderfield-notebook"},
-        {"product_id": "alderfield-sleeve"},
-        {"product_id": "alderfield-hub"},
-        {"product_id": "alderfield-stand"}
+    "fresh-browser": {
+      "saved_product_ids": []
+    },
+    "browser-with-saved-items": {
+      "saved_product_ids": [
+        "alderfield-notebook",
+        "alderfield-sleeve",
+        "alderfield-hub",
+        "alderfield-stand"
       ]
     }
   },
   "carts": {
     "stock-limited-cart": {
-      "shopper_id": "wishlist-shopper",
       "revision": 2,
       "currency": "USD",
       "items": [
@@ -99,10 +91,18 @@
       ]
     }
   },
+  "cart_writes": {
+    "move-notebook": {
+      "cart_fixture": "stock-limited-cart",
+      "product_id": "alderfield-notebook",
+      "body": {"quantity": 2},
+      "attempt_outcomes": ["applied_response_lost", "confirmed"]
+    }
+  },
   "scenarios": {
-    "FAC-001": ["wishlist-shopper", "empty-wishlist", "alderfield-notebook", "alderfield-sleeve"],
+    "FAC-001": ["original-browser", "fresh-browser", "alderfield-notebook", "alderfield-sleeve"],
     "FAC-002": [
-      "wishlist-shopper", "populated-wishlist", "stock-limited-cart", "alderfield-notebook",
+      "browser-with-saved-items", "stock-limited-cart", "move-notebook", "alderfield-notebook",
       "alderfield-sleeve", "alderfield-hub", "alderfield-stand"
     ]
   }
