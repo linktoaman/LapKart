@@ -50,3 +50,18 @@ and reviewers under ARC-OQ-001. See the [ARD](../docs/ard.md) and
 - Share the public URL only after staging readiness and all Must checks in the
   release checklist pass on the exact candidate. Recruitment does not grant
   application access.
+
+## Selective recovery rehearsal
+
+- Arrange approved, least-privilege offline audit and correction access for
+  the named Cloud Operations operator. Use isolated managed staging PostgreSQL
+  and private objects, with synthetic catalog and checkout data only. Confirm
+  media object and association evidence retention under ARC-OQ-006 and verify
+  application-only image delivery after recovery.
+- Use the [restricted recovery runbook](../docs/pilot-selective-recovery.md)
+  for the approval handoff, concurrent checkout and recovery evidence, and
+  the Pilot Lead's evaluation handoff under ARC-OQ-011. This is separate from
+  release rollback or backup restore and has no public recovery endpoint.
+- Route approved aggregate public mutation alerts to Operations without
+  participant-level dimensions or audit payloads. Confirm public traffic
+  limits under ARC-OQ-010 without adding an access gate.

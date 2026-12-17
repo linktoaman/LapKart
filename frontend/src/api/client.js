@@ -23,13 +23,15 @@ function sameOriginPath(path) {
 }
 
 export function createApiClient({ getCsrfToken } = {}) {
-  return async function request(path, { method = 'GET', headers, signal, body } = {}) {
+  return async function request(path, {
+    method = 'GET', headers, signal, body, credentials = 'same-origin', includeResponseHeaders = false,
+  } = {}) {
     const requestPath = sameOriginPath(path);
     const requestMethod = method.toUpperCase();
     const requestHeaders = new Headers(headers);
     requestHeaders.set('Accept', 'application/json');
 
-    if (!safeMethods.has(requestMethod) && getCsrfToken) {
+    if (!safeMethods.has(requestMethod) && getCsrfToken && credentials !== 'omit') {
       const token = await getCsrfToken();
       if (token) {
         requestHeaders.set('X-CSRF-Token', token);
@@ -42,7 +44,7 @@ export function createApiClient({ getCsrfToken } = {}) {
         method: requestMethod,
         headers: requestHeaders,
         mode: 'same-origin',
-        credentials: 'same-origin',
+        credentials,
         cache: 'no-store',
         redirect: 'error',
         signal,
@@ -65,18 +67,18 @@ export function createApiClient({ getCsrfToken } = {}) {
       error.fields = details?.fields;
       throw error;
     }
-    if (response.status === 204 || requestMethod === 'HEAD') {
-      return null;
-    }
-
-    try {
-      return await response.json();
-    } catch (error) {
-      if (signal?.aborted) {
-        throw error;
+    let data = null;
+    if (response.status !== 204 && requestMethod !== 'HEAD') {
+      try {
+        data = await response.json();
+      } catch (error) {
+        if (signal?.aborted) {
+          throw error;
+        }
+        throw new ApiError('LapKart returned an unexpected response.', response.status);
       }
-      throw new ApiError('LapKart returned an unexpected response.', response.status);
     }
+    return includeResponseHeaders ? { data, headers: response.headers } : data;
   };
 }
 
