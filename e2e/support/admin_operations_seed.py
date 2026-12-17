@@ -32,7 +32,7 @@ UPLOAD_POLICY = next(SEED['upload_policies'][key] for key in SEED['scenarios']['
 
 
 async def approved_rules(request: Request):
-    records = SEED['scenarios']['FAC-002']
+    records = SEED['scenarios']['FAC-001']
     if not any(request.path_params.get('id') == key and SEED['products'][key]['type'] == 'laptop'
                for key in records if key in SEED['products']):
         return await approved_comparison_rules(request)
@@ -56,15 +56,16 @@ def event(order_id, value, action):
     )
 
 
-async def change_fixture(action, fac_id):
+async def change_fixture(action, fac_id, *created_order_ids):
     """Insert or remove the synthetic records for one retailer scenario."""
     keys = SEED['scenarios'][fac_id]
 
     def records(group):
         return [SEED[group][key] for key in keys if key in SEED[group]]
 
-    products, orders = records('products'), records('orders')
-    order_ids = [entry['id'] for entry in orders]
+    products = records('products')
+    orders = [] if fac_id == 'FAC-002' else records('orders')
+    order_ids = [entry['id'] for entry in orders] + list(created_order_ids)
     tracking_links = {}
     engine = build_engine(Settings())
     sessions = async_sessionmaker(engine)
@@ -72,9 +73,10 @@ async def change_fixture(action, fac_id):
         async with sessions.begin() as database:
             if action == 'cleanup':
                 product_ids = [entry['id'] for entry in products]
-                if fac_id == 'FAC-001':
+                created_names = [entry['name'] for entry in records('product_creates')]
+                if created_names:
                     product_ids.extend((await database.execute(select(product.c.id).where(
-                        product.c.name == 'Cedar Travel Sleeve',
+                        product.c.name.in_(created_names),
                     ))).scalars())
                 await database.execute(delete(admin_audit).where(
                     ((admin_audit.c.resource_type == 'product') & admin_audit.c.resource_id.in_(product_ids))
